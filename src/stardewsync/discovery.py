@@ -76,26 +76,66 @@ def _known_ryujinx_roots(home: Path, appdata: str, localappdata: str) -> list[Pa
     candidates = [
         Path(appdata) / "Ryujinx" / "bis" / "user" / "save" if appdata else None,
         Path(localappdata) / "Ryujinx" / "bis" / "user" / "save" if localappdata else None,
+        Path(localappdata) / "Programs" / "Ryujinx" / "portable" / "bis" / "user" / "save"
+        if localappdata
+        else None,
         home / ".config" / "Ryujinx" / "bis" / "user" / "save",
         home / "Ryujinx" / "portable" / "bis" / "user" / "save",
         home / "Documents" / "Ryujinx" / "portable" / "bis" / "user" / "save",
         home / "Downloads" / "Ryujinx" / "portable" / "bis" / "user" / "save",
         home / "Desktop" / "Ryujinx" / "portable" / "bis" / "user" / "save",
     ]
+    if home.anchor:
+        drive_root = Path(home.anchor)
+        candidates.extend(
+            drive_root / program_files / "Ryujinx" / "portable" / "bis" / "user" / "save"
+            for program_files in ("Program Files", "Program Files (x86)")
+        )
     return [path for path in candidates if path is not None]
 
 
 def _search_roots(home: Path) -> list[Path]:
-    roots = [home]
+    roots = [
+        home / name
+        for name in ("Ryujinx", "Games", "Emulators", "Emulation", "Switch", "Nintendo")
+    ]
+    containers = [home / name for name in ("Downloads", "Documents", "Desktop")]
+    try:
+        containers.extend(
+            child / name
+            for child in home.iterdir()
+            if child.is_dir() and child.name.lower().startswith("onedrive")
+            for name in ("Downloads", "Documents", "Desktop")
+        )
+    except OSError:
+        pass
+    likely_names = {"games", "emulators", "emulation", "switch", "nintendo"}
+    for container in containers:
+        try:
+            roots.extend(
+                child
+                for child in container.iterdir()
+                if child.is_dir()
+                and ("ryujinx" in child.name.lower() or child.name.lower() in likely_names)
+            )
+        except OSError:
+            continue
+
     home_drive = home.anchor.lower()
     if home.anchor:
-        roots.extend(Path(home.anchor) / name for name in ("Ryujinx", "Emulators", "Games"))
+        roots.extend(
+            Path(home.anchor) / name
+            for name in ("Ryujinx", "Emulators", "Games", "Emulation", "Switch")
+        )
     for letter in string.ascii_uppercase:
         drive = Path(f"{letter}:\\")
         if drive.anchor.lower() == home_drive or not drive.is_dir():
             continue
-        roots.extend(drive / name for name in ("Ryujinx", "Emulators", "Games"))
-    return [root for root in roots if root.is_dir()]
+        roots.extend(
+            drive / name for name in ("Ryujinx", "Emulators", "Games", "Emulation", "Switch")
+        )
+    unique = {str(root.resolve()).casefold(): root for root in roots if root.is_dir()}
+    return list(unique.values())
 
 
 def _find_save_directories(root: Path, max_depth: int = 9) -> list[Path]:
