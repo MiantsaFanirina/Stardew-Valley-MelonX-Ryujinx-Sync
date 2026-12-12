@@ -9,7 +9,6 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 from . import __version__
@@ -27,7 +26,7 @@ def _print_banner(settings: Settings) -> None:
     print(f"  data      : {settings.paths.data}")
     print(f"  backups   : {settings.paths.backups}")
     print(f"  database  : {settings.database_path}")
-    print(f"  save root : {settings.saves.ryujinx_save_root}")
+    print(f"  save root : {settings.saves.ryujinx_save_root or 'auto-discover Ryujinx'}")
     print(f"  public url: {settings.public_url}")
 
 
@@ -53,7 +52,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         }
         print(f"  TLS       : {settings.server.tls_cert}")
     else:
-        print("  TLS       : disabled (HTTP). Run `stardewsync tls selfsigned` or `stardewsync acme` for HTTPS.")
+        print("  TLS       : disabled (HTTP)")
 
     uvicorn.run(
         app,
@@ -82,41 +81,6 @@ def cmd_supervise(args: argparse.Namespace) -> int:
     return sup.run()
 
 
-def cmd_pair(args: argparse.Namespace) -> int:
-    settings = _settings(args)
-    configure_logging(settings.paths.logs, settings.log_level)
-    from .auth import AuthService
-    from .db import Database
-
-    db = Database(settings.database_path)
-    auth = AuthService(db, settings)
-    if args.token:
-        issued = auth.create_device(args.name, args.platform)
-        print(json.dumps({"device_id": issued.device.device_id, "token": issued.token}, indent=2))
-        return 0
-    code, expires = auth.create_pairing_code()
-    print(f"Pairing code: {code}")
-    print(f"Valid for   : {int(expires - time.time())} seconds")
-    print(f"Claim URL   : {settings.public_url}/api/v1/pair/claim")
-    return 0
-
-
-def cmd_devices(args: argparse.Namespace) -> int:
-    settings = _settings(args)
-    from .db import Database
-
-    db = Database(settings.database_path)
-    if args.revoke:
-        db.revoke_device(args.revoke)
-        print(f"revoked {args.revoke}")
-    for row in db.list_devices():
-        print(
-            f"{row['device_id']}  {row['name']:<24} {row['platform']:<8} "
-            f"revoked={bool(row['revoked'])} last_seen={row['last_seen_at']}"
-        )
-    return 0
-
-
 def cmd_scan(args: argparse.Namespace) -> int:
     settings = _settings(args)
     from .discovery import discover_saves
@@ -124,7 +88,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
     saves = discover_saves(settings)
     if not saves:
         print("No Stardew Valley save found.")
-        print(f"Searched: {settings.saves.ryujinx_save_root} for title {settings.saves.title_id}")
+        root = settings.saves.ryujinx_save_root or "standard and portable Ryujinx locations"
+        print(f"Searched: {root} for title {settings.saves.title_id}")
         return 1
     for save in saves:
         print(
@@ -170,34 +135,10 @@ def cmd_tls(args: argparse.Namespace) -> int:
     if args.action == "selfsigned":
         generate_self_signed(cert, key, hosts=args.host or None)
         print(f"wrote {cert} and {key}")
-        print("Note: iOS does not trust self-signed certificates. Use ACME for the iPhone.")
+        print("Use self-signed certificates only for local testing; remote clients must use Vercel.")
         print(json.dumps(describe_certificate(cert), indent=2))
         return 0
     print(json.dumps(describe_certificate(cert), indent=2))
-    return 0
-
-
-def cmd_acme(args: argparse.Namespace) -> int:
-    settings = _settings(args)
-    configure_logging(settings.paths.logs, settings.log_level)
-    from .acme import AcmeClient, LE_PRODUCTION, LE_STAGING
-
-    cert = Path(args.cert or settings.paths.config / "tls" / "cert.pem")
-    key = Path(args.key or settings.paths.config / "tls" / "key.pem")
-    client = AcmeClient(
-        directory_url=LE_STAGING if args.staging else LE_PRODUCTION,
-        account_key_path=settings.paths.config / "tls" / "account.key",
-        email=args.email,
-    )
-    result = client.issue(
-        args.domain,
-        cert,
-        key,
-        challenge_dir=settings.paths.data / "acme",
-        challenge_port=args.challenge_port,
-    )
-    print(json.dumps(result, indent=2))
-    print("Restart the service to pick up the new certificate.")
     return 0
 
 
@@ -230,16 +171,6 @@ def build_parser() -> argparse.ArgumentParser:
     sup = sub.add_parser("supervise", help="run the server under a restarting supervisor")
     sup.set_defaults(func=cmd_supervise)
 
-    pair = sub.add_parser("pair", help="create a device pairing code or token")
-    pair.add_argument("--name", default="iPhone")
-    pair.add_argument("--platform", default="ios")
-    pair.add_argument("--token", action="store_true", help="create a device + token directly")
-    pair.set_defaults(func=cmd_pair)
-
-    dev = sub.add_parser("devices", help="list devices, optionally revoke one")
-    dev.add_argument("--revoke")
-    dev.set_defaults(func=cmd_devices)
-
     scan = sub.add_parser("scan", help="list discovered PC saves")
     scan.set_defaults(func=cmd_scan)
 
@@ -254,15 +185,6 @@ def build_parser() -> argparse.ArgumentParser:
     tls.add_argument("--key")
     tls.add_argument("--host", action="append")
     tls.set_defaults(func=cmd_tls)
-
-    acme = sub.add_parser("acme", help="obtain a Let's Encrypt certificate (HTTP-01)")
-    acme.add_argument("domain")
-    acme.add_argument("--email")
-    acme.add_argument("--staging", action="store_true")
-    acme.add_argument("--cert")
-    acme.add_argument("--key")
-    acme.add_argument("--challenge-port", type=int, default=80)
-    acme.set_defaults(func=cmd_acme)
 
     status = sub.add_parser("status", help="check the local health endpoint")
     status.set_defaults(func=cmd_status)

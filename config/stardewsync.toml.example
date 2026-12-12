@@ -1,28 +1,23 @@
 # StardewSync configuration
-# Copy this file to config/stardewsync.toml and edit the values marked CHANGE ME.
-# Every value has a safe default, so an empty file is also valid.
+# Example local API configuration. The Vercel Windows installer creates
+# config/stardewsync.local.toml with loopback-only defaults.
 
 [server]
-host = "0.0.0.0"
-port = 8443
-# The URL an API client will use. Configure a DNS name that points to your
-# public address; use a dynamic-DNS name if that address can change.
-# CHANGE ME:
-public_url = "https://sync.example.net:8443"
-# Set by `stardewsync tls selfsigned` / `stardewsync acme`. Both must be present
-# for HTTPS to be enabled.
-tls_cert = "config/tls/cert.pem"
-tls_key = "config/tls/key.pem"
+host = "127.0.0.1"
+port = 8000
+public_url = ""
+tls_cert = ""
+tls_key = ""
 max_upload_mb = 256
 max_save_files = 500
 # Only trust X-Forwarded-For when you really run a reverse proxy on the PC.
 trust_proxy_headers = false
-# The dashboard and admin API are only reachable from 127.0.0.1 by default.
+# The API is intended for local access and the outbound Windows agent.
 admin_local_only = true
 
 [saves]
 title_id = "0100e65002bb8000"          # Stardew Valley (Switch)
-ryujinx_save_root = "%APPDATA%/Ryujinx/bis/user/save"
+ryujinx_save_root = ""                 # Empty = discover standard/portable Ryujinx paths
 # Optional: also sync the native PC build. Leave empty to ignore it.
 native_save_root = ""
 # Force one save folder; empty = the one with the newest in-game progress.
@@ -34,10 +29,9 @@ ryujinx_save_slot = "0"
 quiet_seconds = 8.0
 
 [sync]
-# "newest"   = when both sides changed, the save with newer in-game progress
-#              wins automatically; both versions are always kept.
-# "preserve" = never choose automatically; report a conflict in the dashboard.
-conflict_policy = "newest"
+# Preserve divergent versions for review instead of automatically choosing a
+# winner. Both versions are retained.
+conflict_policy = "preserve"
 install_on_upload = true
 verify_after_install = true
 settle_seconds = 3.0
@@ -46,12 +40,8 @@ settle_seconds = 3.0
 keep_count = 40
 keep_days = 30
 
-[auth]
-# 0 = device tokens never expire (recommended: revoke from the dashboard).
-token_ttl_days = 0
-pairing_code_ttl_seconds = 600
+[api]
 rate_limit_per_minute = 120
-pairing_rate_limit_per_minute = 10
 
 [paths]
 # Relative paths are resolved against the project folder.

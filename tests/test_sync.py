@@ -217,15 +217,7 @@ def test_preserve_policy_never_auto_resolves(settings, pc_root):
         engine = app.state.sync.engine
         engine.guard._cache = None
         engine.guard._process_probe = lambda: []
-        from stardewsync.auth import AuthService
-
-        auth = AuthService(app.state.sync.db, settings)
-        code, _ = auth.create_pairing_code()
-        token = client.post(
-            "/api/v1/pair/claim",
-            json={"code": code, "name": "iphone", "platform": "ios"},
-        ).json()["token"]
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = {}
 
         pc_save = seed_pc(client, pc_root, day=2)
         remote = remote_copy(Path(settings.paths.root), pc_save)
@@ -303,22 +295,17 @@ def test_upload_rejects_unknown_file(client, paired, tmp_path, no_game):
     assert resp.status_code == 400
 
 
-def test_upload_session_is_private_to_device(client, paired, tmp_path, no_game, db, settings):
+def test_upload_session_can_be_used_without_a_device_token(client, tmp_path, no_game):
     remote = make_save(tmp_path / "iphone" / SID, SID)
-    session = plan(client, paired, remote)["upload"]
+    session = plan(client, {}, remote)["upload"]
     item = session["missing"][0]
 
-    from stardewsync.auth import AuthService
-
-    other = AuthService(db, settings).create_device("Other", "ios")
-    headers = {"Authorization": f"Bearer {other.token}"}
     resp = client.put(
         f"/api/v1/sync/upload/{session['upload_id']}/file",
         params={"path": item["path"]},
         content=(remote / item["path"]).read_bytes(),
-        headers=headers,
     )
-    assert resp.status_code == 400
+    assert resp.status_code == 200
 
 
 def test_corrupt_save_is_rejected_without_touching_pc(
@@ -509,21 +496,14 @@ def test_backup_created_before_install_and_can_be_restored(
     assert any(h["action"] == "restore" for h in client.get("/api/v1/admin/history").json()["history"])
 
 
-def test_restart_persists_versions_devices_and_backups(settings, pc_root, tmp_path):
-    from stardewsync.auth import AuthService
-
+def test_restart_persists_versions_and_backups(settings, pc_root, tmp_path):
     remote = make_save(tmp_path / "iphone" / SID, SID, day=3)
     make_save(pc_root / SID, SID, day=1)
     app1 = create_app(settings)
     with TestClient(app1) as client:
         app1.state.sync.engine.guard._cache = None
         app1.state.sync.engine.guard._process_probe = lambda: []
-        code, _ = AuthService(app1.state.sync.db, settings).create_pairing_code()
-        token = client.post(
-            "/api/v1/pair/claim",
-            json={"code": code, "name": "iphone", "platform": "ios"},
-        ).json()["token"]
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = {}
         result = upload_save(client, headers, remote)
         version = result["version"]
     app1.state.sync.db.close()
@@ -536,18 +516,17 @@ def test_restart_persists_versions_devices_and_backups(settings, pc_root, tmp_pa
         assert client.get("/health").json()["status"] == "ok"
         state = client.get("/api/v1/admin/state").json()
         assert any(v["version_id"] == version for v in state["versions"])
-        assert len(state["devices"]) == 1
+        assert state["devices"] == []
         assert state["backups"]
         # The installed save survived with identical bytes.
         assert tree_bytes(pc_root / SID) == tree_bytes(remote)
         status = client.get("/api/v1/status", headers=headers).json()
-        assert status["device_id"].startswith("dev_")
+        assert status["device_id"] == "public-client"
     app2.state.sync.db.close()
 
 
 def test_pending_install_survives_restart(settings, pc_root, tmp_path):
     from stardewsync import gameguard
-    from stardewsync.auth import AuthService
 
     pc_save = make_save(pc_root / SID, SID, day=2)
     remote = tmp_path / "iphone" / SID
@@ -558,14 +537,7 @@ def test_pending_install_survives_restart(settings, pc_root, tmp_path):
         engine = app1.state.sync.engine
         engine.guard._cache = None
         engine.guard._process_probe = lambda: []
-        code, _ = AuthService(app1.state.sync.db, settings).create_pairing_code()
-        headers = {
-            "Authorization": "Bearer "
-            + client.post(
-                "/api/v1/pair/claim",
-                json={"code": code, "name": "iphone", "platform": "ios"},
-            ).json()["token"]
-        }
+        headers = {}
         client.post("/api/v1/admin/poll")
         assert plan(client, headers, remote)["action"] == "noop"
         make_save(remote, SID, day=7, filler="R" * 300)

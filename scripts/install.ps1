@@ -1,53 +1,64 @@
 #requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Installs StardewSync as a boot-time Windows service.
+    Installs StardewSync's loopback-only API and optional Vercel agent tasks.
 
 .DESCRIPTION
-    Creates a virtual environment, installs the package, writes a configuration
-    file, creates a TLS certificate, opens the Windows firewall and registers a
-    Task Scheduler job that runs the restarting supervisor at boot as SYSTEM.
-    The SYSTEM account is used so the service starts before anyone logs in.
-
-.EXAMPLE
-    .\scripts\install.ps1
-    .\scripts\install.ps1 -Domain sync.example.net -Email me@example.com
-    .\scripts\install.ps1 -Port 443 -Domain stardew.example.com -Email me@example.com -PreventSleep
+    Removes the legacy inbound firewall rules and server task, installs the
+    Python package, and registers tasks for the current Windows user. The
+    local API is bound to 127.0.0.1; the Vercel agent makes outbound HTTPS
+    requests and requires no user API credentials.
 #>
 [CmdletBinding()]
 param(
-    [string]$Domain = "",
-    [string]$Email = "",
-    [int]$Port = 8443,
-    [switch]$SkipFirewall,
-    [switch]$PreventSleep,
     [switch]$NoStart
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
-$TaskName = "StardewSync"
-$ConfigPath = Join-Path $Root "config\stardewsync.toml"
 $Venv = Join-Path $Root ".venv"
 $PythonExe = Join-Path $Venv "Scripts\python.exe"
 $PythonwExe = Join-Path $Venv "Scripts\pythonw.exe"
-
-function Write-Step($message) {
-    Write-Host ""
-    Write-Host "==> $message" -ForegroundColor Cyan
-}
+$AgentExe = Join-Path $Venv "Scripts\stardewsync-vercel-agent.exe"
+$LocalConfig = Join-Path $Root "config\stardewsync.local.toml"
+$AgentConfig = Join-Path $Root "config\vercel-agent.json"
+$CurrentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 
 function Fail($message) {
     Write-Host "ERROR: $message" -ForegroundColor Red
     exit 1
 }
 
-Write-Host "StardewSync installer" -ForegroundColor Green
+function Register-UserTask($Name, $Executable, $Arguments, $Description) {
+    Unregister-ScheduledTask -TaskName $Name -Confirm:$false -ErrorAction SilentlyContinue
+    $action = New-ScheduledTaskAction -Execute $Executable -Argument $Arguments -WorkingDirectory $Root
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $CurrentUser
+    $principal = New-ScheduledTaskPrincipal -UserId $CurrentUser -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries `
+        -StartWhenAvailable `
+        -RestartCount 999 `
+        -RestartInterval (New-TimeSpan -Minutes 1) `
+        -MultipleInstances IgnoreNew `
+        -ExecutionTimeLimit ([TimeSpan]::Zero)
+    Register-ScheduledTask -TaskName $Name -Action $action -Trigger $trigger `
+        -Principal $principal -Settings $settings -Description $Description | Out-Null
+}
+
+Write-Host "StardewSync Vercel installer" -ForegroundColor Green
 Write-Host "Project: $Root"
 
-# ---------------------------------------------------------------- Python ----
-Write-Step "Locating Python 3.12+"
-$basePython = $null
+Write-Host "`n==> Removing legacy inbound-only setup"
+Stop-ScheduledTask -TaskName "StardewSync" -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName "StardewSync" -Confirm:$false -ErrorAction SilentlyContinue
+foreach ($ruleName in @("StardewSync HTTPS", "StardewSync ACME")) {
+    Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue |
+        Remove-NetFirewallRule -ErrorAction SilentlyContinue
+}
+
+Write-Host "`n==> Locating Python 3.12+"
+$pythonCommand = $null
 foreach ($candidate in @("py -3.12", "py -3", "python")) {
     $parts = $candidate.Split(" ")
     $exe = $parts[0]
@@ -56,65 +67,42 @@ foreach ($candidate in @("py -3.12", "py -3", "python")) {
     try {
         $version = & $exe @pre -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
         if ($LASTEXITCODE -eq 0 -and [version]$version -ge [version]"3.12") {
-            $basePython = $candidate
-            Write-Host "Using $candidate ($version)"
+            $pythonCommand = $candidate
             break
         }
     } catch { }
 }
-if (-not $basePython) {
-    Fail "Python 3.12 or newer was not found. Install it from https://www.python.org/downloads/windows/ and enable 'Add python.exe to PATH'."
+if (-not $pythonCommand) {
+    Fail "Python 3.12 or newer was not found. Install it from https://www.python.org/downloads/windows/."
 }
 
-# ------------------------------------------------------------ virtualenv ----
 if (-not (Test-Path $PythonExe)) {
-    Write-Step "Creating virtual environment in .venv"
-    $bp = $basePython.Split(" ")
-    $bexe = $bp[0]
-    $bpre = @()
-    if ($bp.Length -gt 1) { $bpre = $bp[1..($bp.Length - 1)] }
-    & $bexe @bpre -m venv $Venv
+    Write-Host "`n==> Creating the project virtual environment"
+    $parts = $pythonCommand.Split(" ")
+    $exe = $parts[0]
+    $pre = @()
+    if ($parts.Length -gt 1) { $pre = $parts[1..($parts.Length - 1)] }
+    & $exe @pre -m venv $Venv
     if ($LASTEXITCODE -ne 0) { Fail "Could not create the virtual environment." }
 }
 
-Write-Step "Installing StardewSync and its dependencies"
+Write-Host "`n==> Installing StardewSync"
 & $PythonExe -m pip install --upgrade pip --quiet
 & $PythonExe -m pip install --quiet -e $Root
 if ($LASTEXITCODE -ne 0) { Fail "Dependency installation failed." }
-& $PythonExe -m compileall -q (Join-Path $Root "src")
-if ($LASTEXITCODE -ne 0) { Fail "The source did not compile." }
 
-# ---------------------------------------------------------------- config ----
-Write-Step "Preparing data, backup, log and config folders"
-foreach ($dir in @("config", "data", "backups", "logs")) {
-    New-Item -ItemType Directory -Force -Path (Join-Path $Root $dir) | Out-Null
+foreach ($directory in @("config", "data", "backups", "logs")) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Root $directory) | Out-Null
 }
 
-$saveRoot = Join-Path $env:APPDATA "Ryujinx\bis\user\save"
-$publicUrl = ""
-if ($Domain) {
-    $hostPart = if ($Port -eq 443) { $Domain } else { "${Domain}:$Port" }
-    $publicUrl = "https://$hostPart"
-}
-
-if (Test-Path $ConfigPath) {
-    Write-Host "Keeping existing $ConfigPath"
-} else {
-    Write-Step "Writing $ConfigPath"
-    $dataDir = (Join-Path $Root "data").Replace("\", "/")
-    $backupDir = (Join-Path $Root "backups").Replace("\", "/")
-    $logDir = (Join-Path $Root "logs").Replace("\", "/")
-    $saveRootToml = $saveRoot.Replace("\", "/")
-    $tlsCert = (Join-Path $Root "config\tls\cert.pem").Replace("\", "/")
-    $tlsKey = (Join-Path $Root "config\tls\key.pem").Replace("\", "/")
+if (-not (Test-Path $LocalConfig)) {
+    $projectPath = $Root.Replace("\", "/")
     $config = @"
-# Generated by scripts/install.ps1 on $(Get-Date -Format u)
 [server]
-host = "0.0.0.0"
-port = $Port
-public_url = "$publicUrl"
-tls_cert = "$tlsCert"
-tls_key = "$tlsKey"
+host = "127.0.0.1"
+port = 8000
+tls_cert = ""
+tls_key = ""
 max_upload_mb = 256
 max_save_files = 500
 trust_proxy_headers = false
@@ -122,7 +110,7 @@ admin_local_only = true
 
 [saves]
 title_id = "0100e65002bb8000"
-ryujinx_save_root = "$saveRootToml"
+ryujinx_save_root = ""
 native_save_root = ""
 active_save_id = ""
 ryujinx_user_id = ""
@@ -130,7 +118,7 @@ ryujinx_save_slot = "0"
 quiet_seconds = 8.0
 
 [sync]
-conflict_policy = "newest"
+conflict_policy = "preserve"
 install_on_upload = true
 verify_after_install = true
 settle_seconds = 3.0
@@ -139,123 +127,66 @@ settle_seconds = 3.0
 keep_count = 40
 keep_days = 30
 
-[auth]
-token_ttl_days = 0
-pairing_code_ttl_seconds = 600
-rate_limit_per_minute = 120
-pairing_rate_limit_per_minute = 10
-
 [paths]
-data = "$dataDir"
-backups = "$backupDir"
-logs = "$logDir"
+data = "$projectPath/data"
+backups = "$projectPath/backups"
+logs = "$projectPath/logs"
 
 [database]
-path = "$dataDir/stardewsync.sqlite3"
+path = "$projectPath/data/stardewsync.sqlite3"
 
 [logging]
 level = "INFO"
 "@
-    Set-Content -Path $ConfigPath -Value $config -Encoding UTF8
+    Set-Content -Path $LocalConfig -Value $config -Encoding UTF8
 }
 
-# ------------------------------------------------------------------- TLS ----
-$certPath = Join-Path $Root "config\tls\cert.pem"
-if (-not (Test-Path $certPath)) {
-    if ($Domain) {
-        Write-Step "Requesting a Let's Encrypt certificate for $Domain"
-        Write-Host "This needs TCP port 80 forwarded to this PC and reachable from the internet."
-        $emailArgs = @()
-        if ($Email) { $emailArgs = @("--email", $Email) }
-        $challenge = 80
-        try {
-            & $PythonExe -m stardewsync --config $ConfigPath acme $Domain @emailArgs --challenge-port $challenge
-            if ($LASTEXITCODE -ne 0) { throw "ACME failed" }
-        } catch {
-            Write-Host ""
-            Write-Host "ACME did not succeed. Falling back to a self-signed certificate." -ForegroundColor Yellow
-            Write-Host "iOS will not trust it until a real certificate is installed; see docs/NETWORKING.md."
-            $lan = (Get-NetIPAddress -AddressFamily IPv4 |
-                Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } |
-                Select-Object -First 1 -ExpandProperty IPAddress)
-            $hosts = @("--host", "localhost", "--host", "127.0.0.1")
-            if ($lan) { $hosts += @("--host", $lan) }
-            & $PythonExe -m stardewsync tls selfsigned @hosts
-        }
-    } else {
-        Write-Step "Creating a self-signed certificate for local testing"
-        Write-Host "For the iPhone you must obtain a trusted certificate: re-run with -Domain <name> -Email <address>."
-        $lan = (Get-NetIPAddress -AddressFamily IPv4 |
-            Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } |
-            Select-Object -First 1 -ExpandProperty IPAddress)
-        $hosts = @("--host", "localhost", "--host", "127.0.0.1")
-        if ($lan) { $hosts += @("--host", $lan) }
-        & $PythonExe -m stardewsync tls selfsigned @hosts
-    }
+$localServerJson = & $PythonExe -c 'import json,sys,tomllib; f=open(sys.argv[1],"rb"); print(json.dumps(tomllib.load(f)["server"]))' $LocalConfig
+if ($LASTEXITCODE -ne 0) { Fail "Could not read the local API settings." }
+$localServer = $localServerJson | ConvertFrom-Json
+if ($localServer.host -ne "127.0.0.1" -or $localServer.port -ne 8000) {
+    Fail "The local API must bind to 127.0.0.1:8000. Correct server.host and server.port in $LocalConfig."
 }
 
-# -------------------------------------------------------------- firewall ----
-if (-not $SkipFirewall) {
-    Write-Step "Opening Windows firewall for TCP $Port (and TCP 80 for ACME)"
-    foreach ($rule in @(
-        @{ Name = "StardewSync HTTPS"; Port = $Port },
-        @{ Name = "StardewSync ACME"; Port = 80 }
-    )) {
-        Remove-NetFirewallRule -DisplayName $rule.Name -ErrorAction SilentlyContinue
-        New-NetFirewallRule -DisplayName $rule.Name -Direction Inbound -Action Allow `
-            -Protocol TCP -LocalPort $rule.Port -Profile Any | Out-Null
-    }
+if (-not (Test-Path $AgentConfig)) {
+    Copy-Item (Join-Path $Root "config\vercel-agent.example.json") $AgentConfig
 }
 
-# ------------------------------------------------------------------ task ----
-Write-Step "Registering the boot-time scheduled task '$TaskName'"
-Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+Write-Host "`n==> Registering loopback API for $CurrentUser"
+$localArgs = "-m stardewsync --config `"$LocalConfig`" supervise"
+Register-UserTask "StardewSync Local API" $PythonwExe $localArgs "Loopback-only StardewSync API"
 
-$action = New-ScheduledTaskAction -Execute $PythonwExe `
-    -Argument "-m stardewsync --config `"$ConfigPath`" supervise" `
-    -WorkingDirectory $Root
-$trigger = New-ScheduledTaskTrigger -AtStartup
-$principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet `
-    -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable `
-    -RestartCount 999 `
-    -RestartInterval (New-TimeSpan -Minutes 1) `
-    -MultipleInstances IgnoreNew `
-    -ExecutionTimeLimit ([TimeSpan]::Zero) `
-    -Priority 4
-
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
-    -Principal $principal -Settings $settings -Description "StardewSync save server" | Out-Null
-
-if ($PreventSleep) {
-    Write-Step "Disabling sleep while on AC power"
-    powercfg /change standby-timeout-ac 0
-    powercfg /change hibernate-timeout-ac 0
+$agentReady = $false
+try {
+    $agent = Get-Content -Raw -Path $AgentConfig | ConvertFrom-Json
+    $agentReady = (
+        $agent.cloud_url -match "^https://[^/]+/?$" -and
+        $agent.cloud_url -notmatch "your-project" -and
+        $agent.local_url -eq "http://127.0.0.1:8000"
+    )
+} catch {
+    Write-Host "Vercel agent config is not valid JSON yet; the agent task will not be registered." -ForegroundColor Yellow
 }
 
-# ----------------------------------------------------------------- start ----
+if ($agentReady -and (Test-Path $AgentExe)) {
+    Write-Host "`n==> Registering the outbound Vercel agent"
+    Register-UserTask "StardewSync Vercel Agent" $AgentExe `
+        "--config `"$AgentConfig`"" "Outbound StardewSync Vercel synchronization agent"
+} else {
+    Unregister-ScheduledTask -TaskName "StardewSync Vercel Agent" -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Host "`nVercel agent not registered. Configure $AgentConfig, then rerun this installer." -ForegroundColor Yellow
+}
+
 if (-not $NoStart) {
-    Write-Step "Starting the service"
-    Start-ScheduledTask -TaskName $TaskName
-    Start-Sleep -Seconds 4
+    Start-ScheduledTask -TaskName "StardewSync Local API"
+    if ($agentReady -and (Test-Path $AgentExe)) {
+        Start-ScheduledTask -TaskName "StardewSync Vercel Agent"
+    }
 }
 
-$scheme = "https"
-$localUrl = "${scheme}://127.0.0.1:$Port"
-Write-Host ""
-Write-Host "StardewSync is installed." -ForegroundColor Green
-Write-Host "  Dashboard : $localUrl/  (open on the PC)"
-Write-Host "  Health    : $localUrl/health"
-if ($publicUrl) { Write-Host "  Public    : $publicUrl" }
-Write-Host ""
-Write-Host "Next steps:" -ForegroundColor Yellow
-Write-Host "  1. Forward TCP $Port (and TCP 80 once, for the certificate) on your router to this PC."
-Write-Host "  2. Check the public URL from a phone on mobile data:"
-Write-Host "       $publicUrl/health"
-Write-Host "  3. Pair the iPhone: open the dashboard and click 'Pair a device'."
-Write-Host "  4. Read docs/SETUP_IPHONE.md before pairing; automatic MeloNX file access is not verified."
-Write-Host ""
-Write-Host "Logs: $(Join-Path $Root 'logs')"
-Write-Host "Config: $ConfigPath"
+Write-Host "`nInstallation tasks are registered for the current Windows account." -ForegroundColor Green
+Write-Host "  Local API : http://127.0.0.1:8000 (not exposed to the network)"
+Write-Host "  Local config: $LocalConfig"
+Write-Host "  Agent config: $AgentConfig"
+Write-Host "  No router port forwarding or inbound firewall rule is used."
+Write-Host "  Tasks start when this Windows user logs in; they do not run as SYSTEM."

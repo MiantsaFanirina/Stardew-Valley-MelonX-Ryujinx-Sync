@@ -1,4 +1,4 @@
-# iPhone and MeloNX setup status
+Do# iPhone and MeloNX setup status
 
 ## What is verified
 
@@ -44,7 +44,7 @@ Until a supported file-access workflow is available:
    versions are backed up and you have verified which one should win.
 
 These steps are manual file inspection/backup, **not synchronization**. The
-server's authenticated API includes manifest-based sync and ZIP bundle
+server's API includes manifest-based sync and ZIP bundle
 endpoints, but this project does not ship a tested Shortcut that safely maps
 those endpoints to MeloNX's Files location.
 

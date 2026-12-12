@@ -4,6 +4,9 @@ native PC build)."""
 from __future__ import annotations
 
 import logging
+import os
+import string
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,6 +14,21 @@ from .config import Settings
 from .savefiles import Manifest, SaveMeta, build_manifest, rank_key
 
 log = logging.getLogger(__name__)
+
+_AUTO_ROOT_CACHE_SECONDS = 60.0
+_AUTO_ROOT_CACHE: dict[tuple[str, str, str], tuple[float, tuple[Path, ...]]] = {}
+_PRUNED_DIRS = {
+    "$recycle.bin",
+    ".git",
+    ".venv",
+    "appdata",
+    "node_modules",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "system volume information",
+    "windows",
+}
 
 
 @dataclass
@@ -42,7 +60,7 @@ def _walk_title_dirs(root: Path, title_id: str, max_depth: int = 6):
     if not root.is_dir():
         return
     base_depth = len(root.parts)
-    for dirpath, dirnames, _ in __import__("os").walk(root):
+    for dirpath, dirnames, _ in os.walk(root):
         current = Path(dirpath)
         depth = len(current.parts) - base_depth
         if depth > max_depth:
@@ -52,6 +70,88 @@ def _walk_title_dirs(root: Path, title_id: str, max_depth: int = 6):
             for child in list(dirnames):
                 yield current / child
             dirnames[:] = []
+
+
+def _known_ryujinx_roots(home: Path, appdata: str, localappdata: str) -> list[Path]:
+    candidates = [
+        Path(appdata) / "Ryujinx" / "bis" / "user" / "save" if appdata else None,
+        Path(localappdata) / "Ryujinx" / "bis" / "user" / "save" if localappdata else None,
+        home / ".config" / "Ryujinx" / "bis" / "user" / "save",
+        home / "Ryujinx" / "portable" / "bis" / "user" / "save",
+        home / "Documents" / "Ryujinx" / "portable" / "bis" / "user" / "save",
+        home / "Downloads" / "Ryujinx" / "portable" / "bis" / "user" / "save",
+        home / "Desktop" / "Ryujinx" / "portable" / "bis" / "user" / "save",
+    ]
+    return [path for path in candidates if path is not None]
+
+
+def _search_roots(home: Path) -> list[Path]:
+    roots = [home]
+    home_drive = home.anchor.lower()
+    if home.anchor:
+        roots.extend(Path(home.anchor) / name for name in ("Ryujinx", "Emulators", "Games"))
+    for letter in string.ascii_uppercase:
+        drive = Path(f"{letter}:\\")
+        if drive.anchor.lower() == home_drive or not drive.is_dir():
+            continue
+        roots.extend(drive / name for name in ("Ryujinx", "Emulators", "Games"))
+    return [root for root in roots if root.is_dir()]
+
+
+def _find_save_directories(root: Path, max_depth: int = 9) -> list[Path]:
+    found: list[Path] = []
+    base_depth = len(root.parts)
+    for dirpath, dirnames, _ in os.walk(root):
+        current = Path(dirpath)
+        depth = len(current.parts) - base_depth
+        dirnames[:] = [name for name in dirnames if name.lower() not in _PRUNED_DIRS]
+        if depth >= max_depth:
+            dirnames[:] = []
+        if current.name.lower() == "user" and current.parent.name.lower() == "bis":
+            save_dir = current / "save"
+            if save_dir.is_dir():
+                found.append(save_dir)
+            dirnames[:] = []
+    return found
+
+
+def _auto_ryujinx_roots() -> list[Path]:
+    home = Path.home()
+    appdata = os.environ.get("APPDATA", "")
+    localappdata = os.environ.get("LOCALAPPDATA", "")
+    cache_key = (str(home), appdata, localappdata)
+    now = time.monotonic()
+    cached = _AUTO_ROOT_CACHE.get(cache_key)
+    if cached and now - cached[0] < _AUTO_ROOT_CACHE_SECONDS:
+        return list(cached[1])
+
+    candidates = _known_ryujinx_roots(home, appdata, localappdata)
+    for search_root in _search_roots(home):
+        candidates.extend(_find_save_directories(search_root))
+
+    unique: dict[str, Path] = {}
+    for candidate in candidates:
+        if candidate.is_dir():
+            unique[str(candidate.resolve()).casefold()] = candidate
+    result = tuple(unique.values())
+    _AUTO_ROOT_CACHE[cache_key] = (now, result)
+    return list(result)
+
+
+def _select_auto_ryujinx_root(settings: Settings) -> tuple[Path | None, list[Path]]:
+    roots = _auto_ryujinx_roots()
+    populated = [
+        root
+        for root in roots
+        if next(_walk_title_dirs(root, settings.saves.title_id), None) is not None
+    ]
+    if len(populated) == 1:
+        return populated[0], populated
+    if len(populated) > 1:
+        return None, populated
+    if len(roots) == 1:
+        return roots[0], roots
+    return None, roots
 
 
 def _farm_dirs(parent: Path) -> list[Path]:
@@ -68,9 +168,19 @@ def _farm_dirs(parent: Path) -> list[Path]:
 
 def candidate_roots(settings: Settings) -> list[tuple[str, Path]]:
     roots: list[tuple[str, Path]] = []
-    ryujinx = Path(settings.saves.ryujinx_save_root)
-    if settings.saves.ryujinx_save_root and ryujinx.is_dir():
-        roots.append(("ryujinx", ryujinx))
+    if settings.saves.ryujinx_save_root:
+        ryujinx = Path(settings.saves.ryujinx_save_root)
+        if ryujinx.is_dir():
+            roots.append(("ryujinx", ryujinx))
+    else:
+        ryujinx, candidates = _select_auto_ryujinx_root(settings)
+        if ryujinx is not None:
+            roots.append(("ryujinx", ryujinx))
+        elif candidates:
+            log.warning(
+                "multiple Ryujinx save roots found; set saves.ryujinx_save_root to choose one: %s",
+                ", ".join(str(path) for path in candidates),
+            )
     native = Path(settings.saves.native_save_root) if settings.saves.native_save_root else None
     if native and native.is_dir():
         roots.append(("native", native))
@@ -159,13 +269,26 @@ def pc_save_target(settings: Settings, save_id: str) -> Path:
     ``0000000000000001``.
     """
     native = settings.saves.native_save_root
-    ryujinx_root = Path(settings.saves.ryujinx_save_root) if settings.saves.ryujinx_save_root else None
+    if settings.saves.ryujinx_save_root:
+        ryujinx_root = Path(settings.saves.ryujinx_save_root)
+    else:
+        ryujinx_root, candidates = _select_auto_ryujinx_root(settings)
+        if ryujinx_root is None:
+            if native and Path(native).is_dir():
+                return Path(native) / save_id
+            if candidates:
+                options = ", ".join(str(path) for path in candidates)
+                raise ValueError(
+                    "multiple Ryujinx save roots found; set saves.ryujinx_save_root "
+                    f"to choose one: {options}"
+                )
+            raise FileNotFoundError(
+                "Ryujinx save root was not found; install Ryujinx or set "
+                "saves.ryujinx_save_root explicitly"
+            )
 
-    if native and Path(native).is_dir() and not (ryujinx_root and ryujinx_root.is_dir()):
+    if native and Path(native).is_dir() and not ryujinx_root.is_dir():
         return Path(native) / save_id
-
-    if ryujinx_root is None:
-        raise FileNotFoundError("no Ryujinx save root configured")
 
     user_id = settings.saves.ryujinx_user_id
     if not user_id and ryujinx_root.is_dir():

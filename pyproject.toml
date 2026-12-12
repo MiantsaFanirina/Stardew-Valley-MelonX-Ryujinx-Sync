@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "stardewsync"
 version = "1.0.0"
-description = "Automatic Stardew Valley save sync between MeloNX (iOS) and Ryujinx (Windows), PC-hosted."
+description = "Canonical Stardew Valley save sync components for MeloNX, Vercel, and Ryujinx."
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115",
@@ -19,6 +19,7 @@ dev = ["pytest>=8.3", "httpx>=0.28", "pytest-timeout>=2.3"]
 
 [project.scripts]
 stardewsync = "stardewsync.cli:main"
+stardewsync-vercel-agent = "stardewsync.cloud_agent:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

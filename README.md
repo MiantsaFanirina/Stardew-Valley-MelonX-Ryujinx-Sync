@@ -1,63 +1,68 @@
 # StardewSync
 
-PC-hosted save management for Stardew Valley Nintendo Switch saves used by
-Ryujinx and MeloNX. The Windows service provides an authenticated API,
-versioned save storage, backups, conflict handling, and a local dashboard.
+An in-progress cross-device save-sync system for Stardew Valley on MeloNX
+(iPhone) and Ryujinx (Windows). Its design uses a canonical, versioned save
+package, a Next.js/Vercel API with private Blob storage and Postgres metadata,
+and a Windows agent that connects to Vercel over outbound HTTPS.
 
-## Status and limitations
+## Status: not ready for unattended use
 
-- The local API, sync engine, backup/restore paths, and safety checks are
-  covered by the automated tests.
-- No Windows startup task has been installed or tested on this machine.
-- Public inbound connectivity has not been tested; direct access requires a
-  public address, router/firewall configuration, and trusted TLS. See
-  [Direct internet networking](docs/NETWORKING.md).
-- No tested iPhone Shortcut is included. Current iOS Shortcuts access to
-  MeloNX's save folder is not sufficient for unattended synchronization. See
-  [iPhone and MeloNX setup status](docs/SETUP_IPHONE.md) and the
-  [MeloNX research](docs/IOS_RESEARCH.md).
+- The canonical package, emulator adapter scaffolding, Vercel API/dashboard,
+  Windows cloud agent, and generated-fixture tests are implemented.
+- The Vercel app is deployed with private Blob storage and a Neon database.
+- The dashboard and sync API are intentionally public and require no user
+  login or API key. Anyone with the URL can view and change cloud save data.
+- The Windows agent and local service have not been tested end-to-end against
+  the deployed environment.
+- MeloNX has no verified Shortcuts export/import interface for unattended
+  access to its Files save directory. There is no ready-to-import Shortcut.
+- No physical iPhone or real MeloNX/Ryujinx save has been tested. Current
+  adapter tests use generated fixtures and do not prove emulator compatibility.
 
-Do not rely on this project for unattended remote synchronization until the
-network path and iPhone file-access workflow have been verified on your own
-devices. It does not use a cloud storage service, VPS, tunnel, or relay.
+Therefore the requested automatic iPhone ↔ PC synchronization is not yet
+available. Do not rely on it for real saves without verified device tests.
 
-## Windows setup
+## Architecture
 
-Install Python 3.12 or newer, open an elevated PowerShell window in this
-directory, and run:
+MeloNX/Ryujinx-native files are normalized into a canonical ZIP package that
+preserves the Switch save bytes. Vercel stores canonical versions in private
+Blob storage, records version ancestry and activity in Postgres, and presents
+a public dashboard. The Windows agent polls Vercel and hands
+validated packages to the existing local sync engine, which provides staging,
+backup, and conflict safety. The local API binds only to `127.0.0.1`; there is
+no inbound internet listener, router forwarding, or PC-hosted TLS requirement.
 
-```powershell
-.\scripts\install.ps1
-```
+## Setup documentation
 
-The installer registers a boot-time scheduled task, configures local paths,
-and creates a self-signed certificate for local testing. To request a trusted
-Let's Encrypt certificate, first configure direct DNS and port forwarding,
-then run:
+- [Vercel deployment and Windows agent setup](docs/SETUP_VERCEL.md)
+- [Canonical save package](docs/CANONICAL_FORMAT.md)
+- [iPhone and MeloNX limitations](docs/SETUP_IPHONE.md)
+- [MeloNX storage research](docs/IOS_RESEARCH.md)
 
-```powershell
-.\scripts\install.ps1 -Domain sync.example.net -Email you@example.net
-```
+Vercel's Blob and database credentials are supplied internally by its storage
+integrations; no user-facing API tokens are configured.
 
-Review the networking and iPhone setup documents before exposing the service
-to the internet. Do not publish `config/stardewsync.toml`, TLS keys, tokens,
-save files, backups, or logs.
+## Development and tests
 
-## Tests
-
-Use the project virtual environment or install the development dependencies,
-then run:
+Python:
 
 ```powershell
 python -m pytest
 ```
 
-The suite uses generated test saves and does not modify a real farm.
+Vercel app:
 
-## Project documentation
+```powershell
+Push-Location vercel
+npm install
+npm run check
+npm test
+npm run build
+Pop-Location
+```
 
-- [Direct internet networking](docs/NETWORKING.md)
-- [iPhone and MeloNX setup status](docs/SETUP_IPHONE.md)
-- [MeloNX storage and automation research](docs/IOS_RESEARCH.md)
+The tests use generated save data and test doubles. They are not substitutes
+for tests with real emulator saves, a deployed cloud environment, and a
+physical iPhone.
 
 No open-source license has been specified.

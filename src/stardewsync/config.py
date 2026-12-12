@@ -8,7 +8,6 @@ contain ``~`` or Windows environment variables such as ``%APPDATA%``.
 from __future__ import annotations
 
 import os
-import secrets
 import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -24,7 +23,7 @@ DEFAULT_TITLE_ID = "0100e65002bb8000"  # Stardew Valley (Switch)
 
 @dataclass(frozen=True)
 class ServerConfig:
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8443
     public_url: str = ""  # e.g. https://sync.example.net:8443
     tls_cert: str = ""
@@ -39,7 +38,7 @@ class ServerConfig:
 @dataclass(frozen=True)
 class SavesConfig:
     title_id: str = DEFAULT_TITLE_ID
-    ryujinx_save_root: str = "%APPDATA%/Ryujinx/bis/user/save"
+    ryujinx_save_root: str = ""
     # Optional second location, e.g. %APPDATA%/StardewValley/Saves for the
     # native PC build. Empty string disables it.
     native_save_root: str = ""
@@ -71,11 +70,8 @@ class BackupConfig:
 
 
 @dataclass(frozen=True)
-class AuthConfig:
-    token_ttl_days: int = 0  # 0 = never expires
-    pairing_code_ttl_seconds: int = 600
+class ApiConfig:
     rate_limit_per_minute: int = 120
-    pairing_rate_limit_per_minute: int = 10
 
 
 @dataclass(frozen=True)
@@ -105,7 +101,7 @@ class Settings:
     saves: SavesConfig = field(default_factory=SavesConfig)
     sync: SyncConfig = field(default_factory=SyncConfig)
     backup: BackupConfig = field(default_factory=BackupConfig)
-    auth: AuthConfig = field(default_factory=AuthConfig)
+    api: ApiConfig = field(default_factory=ApiConfig)
     database_path: Path = Path("data/stardewsync.sqlite3")
     log_level: str = "INFO"
 
@@ -177,15 +173,11 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
         saves=_pick(saves_raw, SavesConfig),
         sync=_pick(_section(raw, "sync"), SyncConfig),
         backup=_pick(_section(raw, "backup"), BackupConfig),
-        auth=_pick(_section(raw, "auth"), AuthConfig),
+        api=_pick(_section(raw, "api") or _section(raw, "auth"), ApiConfig),
         database_path=db_path,
         log_level=str(raw.get("logging", {}).get("level", "INFO")).upper(),
     )
     return settings
-
-
-def new_secret() -> str:
-    return secrets.token_urlsafe(32)
 
 
 # Environment overrides used by the test-suite and by the installer.

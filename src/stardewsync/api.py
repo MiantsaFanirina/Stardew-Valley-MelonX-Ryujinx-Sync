@@ -1,9 +1,4 @@
-"""HTTP API (FastAPI).
-
-All save traffic is authenticated with a per-device bearer token.  The
-dashboard/admin endpoints are restricted to loopback unless an admin token is
-supplied.
-"""
+"""Loopback HTTP API for local Stardew Valley save synchronization."""
 
 from __future__ import annotations
 
@@ -13,7 +8,6 @@ import io
 import json
 import logging
 import re
-import secrets
 import shutil
 import stat
 import time
@@ -39,7 +33,6 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from pydantic import BaseModel, Field
 
 from . import __version__
-from .auth import AuthService
 from .backup import BackupManager, GameRunningError
 from .config import Settings, load_settings
 from .db import Database
@@ -64,6 +57,13 @@ log = logging.getLogger(__name__)
 
 SAVE_ID_MAX = 120
 LOOPBACK_NAMES = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+@dataclass(frozen=True)
+class _PublicDevice:
+    device_id: str = "public-client"
+    name: str = "Public client"
+    platform: str = "unknown"
 
 
 # ---------------------------------------------------------------------------
@@ -99,12 +99,6 @@ class AckRequest(BaseModel):
     version: str
 
 
-class PairRequest(BaseModel):
-    code: str = Field(min_length=6, max_length=6)
-    name: str = Field(default="iPhone", max_length=80)
-    platform: str = Field(default="ios", max_length=40)
-
-
 class ResolveConflictRequest(BaseModel):
     choice: str = Field(pattern="^(pc|remote)$")
 
@@ -117,7 +111,6 @@ class RestoreRequest(BaseModel):
 class AppState:
     settings: Settings
     db: Database
-    auth: AuthService
     engine: SyncEngine
     store: VersionStore
     backups: BackupManager
@@ -229,12 +222,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     guard = GameGuard(settings)
     backups = BackupManager(settings)
     engine = SyncEngine(settings, db, store, backups, guard)
-    auth = AuthService(db, settings)
     limiter = RateLimiter()
-    state = AppState(settings, db, auth, engine, store, backups, guard, limiter)
-
-    if db.get_setting("admin_token") is None:
-        db.set_setting("admin_token", secrets.token_urlsafe(24))
+    state = AppState(settings, db, engine, store, backups, guard, limiter)
 
     app = FastAPI(
         title="StardewSync",
@@ -251,14 +240,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         path = request.url.path
         if path.startswith("/api/"):
             ip = _client_ip(request, settings)
-            token = request.headers.get("authorization", "")[-16:]
-            key = f"{ip}|{token}|{path.split('/')[3] if len(path.split('/')) > 3 else ''}"
-            limit = (
-                settings.auth.pairing_rate_limit_per_minute
-                if path.startswith("/api/v1/pair")
-                else settings.auth.rate_limit_per_minute
+            key = f"{ip}|{path.split('/')[3] if len(path.split('/')) > 3 else ''}"
+            allowed, remaining, retry_after = limiter.check(
+                key, settings.api.rate_limit_per_minute
             )
-            allowed, remaining, retry_after = limiter.check(key, limit)
             if not allowed:
                 return JSONResponse(
                     {"detail": "rate limit exceeded"},
@@ -275,26 +260,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     # -- dependencies ----------------------------------------------------
-    def require_device(
-        request: Request, authorization: str | None = Header(default=None)
-    ) -> Any:
-        token = ""
-        if authorization and authorization.lower().startswith("bearer "):
-            token = authorization[7:].strip()
-        device = auth.authenticate(token)
-        if device is None:
-            raise HTTPException(status_code=401, detail="invalid or missing device token")
-        db.touch_device(device.device_id, _client_ip(request, settings))
-        return device
+    def require_device() -> _PublicDevice:
+        return _PublicDevice()
 
-    def require_admin(request: Request, x_admin_token: str | None = Header(default=None)) -> str:
+    def require_admin(request: Request) -> str:
         host = _client_ip(request, settings)
         if settings.server.admin_local_only and _is_loopback(host):
             return "local"
-        expected = db.get_setting("admin_token") or ""
-        if x_admin_token and secrets.compare_digest(x_admin_token, expected):
-            return "token"
-        raise HTTPException(status_code=403, detail="admin access is restricted to the PC")
+        raise HTTPException(status_code=403, detail="admin access is restricted to loopback")
 
     # -- public ----------------------------------------------------------
     @app.get("/health")
@@ -315,23 +288,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=403,
             )
         return HTMLResponse(render_dashboard(settings, state))
-
-    @app.post("/api/v1/pair/claim")
-    def pair_claim(payload: PairRequest) -> dict[str, Any]:
-        issued = auth.claim_pairing_code(payload.code, payload.name, payload.platform)
-        if issued is None:
-            raise HTTPException(status_code=403, detail="invalid or expired pairing code")
-        device = issued.device
-        return {
-            "device_id": device.device_id,
-            "token": issued.token,
-            "name": device.name,
-            "server": {
-                "version": __version__,
-                "public_url": settings.public_url or None,
-            },
-            "instructions": "Store this token in the Shortcut. It is shown only once.",
-        }
 
     # -- device API ------------------------------------------------------
     @app.get("/api/v1/status")
@@ -711,16 +667,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def admin_poll(_: str = Depends(require_admin)) -> dict[str, Any]:
         state.last_poll = engine.poll()
         return state.last_poll
-
-    @app.post("/api/v1/admin/pairing-code")
-    def admin_pairing_code(_: str = Depends(require_admin)) -> dict[str, Any]:
-        code, expires = auth.create_pairing_code()
-        return {
-            "code": code,
-            "expires_at": expires,
-            "expires_in": int(expires - time.time()),
-            "claim_url": f"{settings.public_url}/api/v1/pair/claim" if settings.public_url else None,
-        }
 
     @app.get("/api/v1/admin/backups")
     def admin_backups(_: str = Depends(require_admin)) -> dict[str, Any]:

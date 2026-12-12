@@ -6,8 +6,12 @@ venv/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+*.tsbuildinfo
 build/
 prompt.txt
+node_modules/
+.next/
+.vercel/
 
 # runtime state (never commit secrets, saves or logs)
 data/
@@ -15,6 +19,8 @@ backups/
 logs/
 config/stardewsync.toml
 config/*.local.toml
+config/vercel-agent.json
+config/vercel-secrets.json
 config/tls/*.pem
 config/tls/*.key
 *.sqlite3

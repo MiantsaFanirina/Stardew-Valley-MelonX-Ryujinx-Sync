@@ -13,7 +13,7 @@ from helpers import make_save, make_payload  # noqa: F401  (re-exported for test
 
 from stardewsync.api import create_app
 from stardewsync.config import (
-    AuthConfig,
+    ApiConfig,
     BackupConfig,
     DEFAULT_TITLE_ID,
     PathsConfig,
@@ -43,7 +43,7 @@ def settings(tmp_path: Path) -> Settings:
         saves=SavesConfig(ryujinx_save_root=str(ryujinx), quiet_seconds=0.0),
         sync=SyncConfig(conflict_policy="newest", settle_seconds=0.0),
         backup=BackupConfig(keep_count=20, keep_days=30),
-        auth=AuthConfig(rate_limit_per_minute=10_000, pairing_rate_limit_per_minute=10_000),
+        api=ApiConfig(rate_limit_per_minute=10_000),
         database_path=paths.data / "test.sqlite3",
     )
 
@@ -91,17 +91,8 @@ def no_game(engine):
 
 
 @pytest.fixture()
-def paired(client, db, settings) -> dict[str, str]:
-    from stardewsync.auth import AuthService
-
-    auth = AuthService(db, settings)
-    code, _ = auth.create_pairing_code()
-    resp = client.post(
-        "/api/v1/pair/claim",
-        json={"code": code, "name": "Test iPhone", "platform": "ios"},
-    )
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['token']}"}
+def paired() -> dict[str, str]:
+    return {}
 
 
 def upload_save(
