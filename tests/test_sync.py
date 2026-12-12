@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import io
 import shutil
+import zipfile
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -702,6 +704,94 @@ def test_bundle_upload_seeds_pc_without_client_hashing(
     assert body["action"] == "uploaded"
     assert body["installed"] is True
     assert tree_bytes(pc_root / SID) == tree_bytes(remote)
+
+
+def _zip_save(save_dir: Path, *, include_root: bool = False) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(save_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(save_dir.parent if include_root else save_dir)
+            archive.write(path, relative.as_posix())
+    return buffer.getvalue()
+
+
+def test_shortcut_archive_sync_uploads_and_installs(client, paired, pc_root, tmp_path, no_game):
+    remote = make_save(tmp_path / "iphone" / SID, SID, day=6)
+    response = client.post(
+        "/api/v1/bundle/sync",
+        content=_zip_save(remote),
+        headers={**paired, "Content-Type": "application/zip"},
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["action"] == "uploaded"
+    assert result["installed"] is True
+    assert result["save_id"] == SID
+    assert tree_bytes(pc_root / SID) == tree_bytes(remote)
+
+
+def test_shortcut_archive_sync_accepts_wrapped_save_folder(client, paired, pc_root, tmp_path, no_game):
+    remote = make_save(tmp_path / "iphone" / SID, SID, day=6)
+    response = client.post(
+        "/api/v1/bundle/sync",
+        content=_zip_save(remote, include_root=True),
+        headers={**paired, "Content-Type": "application/zip"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["action"] == "uploaded"
+    assert tree_bytes(pc_root / SID) == tree_bytes(remote)
+
+
+def test_shortcut_archive_sync_returns_pc_version_when_newer(
+    client, paired, pc_root, tmp_path, no_game
+):
+    pc_save = seed_pc(client, pc_root, day=10)
+    remote = make_save(tmp_path / "iphone" / SID, SID, day=5)
+    response = client.post(
+        "/api/v1/bundle/sync",
+        content=_zip_save(remote),
+        headers={**paired, "Content-Type": "application/zip"},
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["action"] == "download"
+    assert result["download_version"] == build_manifest(pc_save).version_id
+    assert result["download_url"].endswith(f"save_id={SID}")
+    assert tree_bytes(pc_save) != tree_bytes(remote)
+
+
+def test_shortcut_archive_sync_rejects_traversal(client, paired, no_game):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("../outside.txt", "nope")
+    response = client.post(
+        "/api/v1/bundle/sync",
+        content=buffer.getvalue(),
+        headers={**paired, "Content-Type": "application/zip"},
+    )
+
+    assert response.status_code == 400
+    assert "unsafe archive path" in response.json()["detail"]
+
+
+def test_shortcut_archive_sync_rejects_case_insensitive_duplicate_paths(client, paired, no_game):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("SaveGameInfo", "first")
+        archive.writestr("savegameinfo", "second")
+    response = client.post(
+        "/api/v1/bundle/sync",
+        content=buffer.getvalue(),
+        headers={**paired, "Content-Type": "application/zip"},
+    )
+
+    assert response.status_code == 400
+    assert "duplicate archive path" in response.json()["detail"]
 
 
 def test_bundle_upload_refuses_to_overwrite_newer_pc(

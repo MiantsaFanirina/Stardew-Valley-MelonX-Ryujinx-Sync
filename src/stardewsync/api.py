@@ -15,6 +15,7 @@ import logging
 import re
 import secrets
 import shutil
+import stat
 import time
 import uuid
 import zipfile
@@ -44,7 +45,7 @@ from .config import Settings, load_settings
 from .db import Database
 from .discovery import discover_saves, pc_save_target, select_active
 from .engine import PlanError, SyncEngine
-from .fsutil import human_size, sha256_file
+from .fsutil import human_size, safe_join, safe_relpath, sha256_file
 from .gameguard import GameGuard
 from .ratelimit import RateLimiter
 from .savefiles import (
@@ -435,6 +436,55 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="no save was found on the PC yet")
         return active.save_id
 
+    def _infer_save_id(root: Path) -> str | None:
+        for path in sorted(root.iterdir()):
+            if path.is_file() and re.fullmatch(r".+_\d+", path.name):
+                return path.name
+        return None
+
+    def _sync_staged_bundle(staging: Path, save_id: str, device_id: str) -> dict[str, Any]:
+        validation = validate_save_dir(staging, save_id, settings.server.max_upload_mb)
+        if not validation.ok:
+            raise HTTPException(
+                status_code=422,
+                detail={"error": "invalid_save", "messages": validation.errors},
+            )
+        manifest = build_manifest(staging, save_id)
+        decision = engine.plan(device_id, manifest)
+        action = decision.get("action")
+        download_url = f"{settings.public_url}/api/v1/bundle/latest?save_id={save_id}"
+        if action not in {"upload", "conflict"}:
+            return {
+                "action": action,
+                "reason": decision.get("reason"),
+                "save_id": save_id,
+                "version": manifest.version_id,
+                "download_url": download_url,
+                "download_version": (
+                    decision.get("download", {}).get("version")
+                    if decision.get("download")
+                    else None
+                ),
+            }
+
+        mode = "preserve" if action == "conflict" else "sync"
+        session = engine.begin_upload(device_id, manifest, mode=mode)
+        for rel in sorted(manifest.files):
+            entry = manifest.files[rel]
+            result = engine.store_upload_file(
+                device_id,
+                session["upload_id"],
+                rel,
+                (staging / rel).read_bytes(),
+                entry.sha256,
+            )
+            if result["sha256"] != entry.sha256:
+                raise HTTPException(status_code=400, detail=f"checksum mismatch for {rel}")
+        result = engine.complete_upload(device_id, session["upload_id"])
+        result["save_id"] = save_id
+        result["download_url"] = download_url
+        return result
+
     @app.get("/api/v1/saves")
     def list_saves(device=Depends(require_device)) -> dict[str, Any]:
         discovered = discover_saves(settings)
@@ -537,41 +587,118 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
 
-            validation = validate_save_dir(staging, resolved, settings.server.max_upload_mb)
-            if not validation.ok:
-                raise HTTPException(
-                    status_code=422,
-                    detail={"error": "invalid_save", "messages": validation.errors},
-                )
-            manifest = build_manifest(staging, resolved)
-            decision = engine.plan(device.device_id, manifest)
-            action = decision.get("action")
-            if action not in {"upload", "conflict"}:
-                return {
-                    "action": action,
-                    "reason": decision.get("reason"),
-                    "save_id": resolved,
-                    "version": manifest.version_id,
-                    "download_url": f"{settings.public_url}/api/v1/bundle/latest?save_id={resolved}",
-                }
+            return _sync_staged_bundle(staging, resolved, device.device_id)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
 
-            mode = "preserve" if action == "conflict" else "sync"
-            session = engine.begin_upload(device.device_id, manifest, mode=mode)
-            for rel in sorted(manifest.files):
-                entry = manifest.files[rel]
-                result = engine.store_upload_file(
-                    device.device_id,
-                    session["upload_id"],
-                    rel,
-                    (staging / rel).read_bytes(),
-                    entry.sha256,
-                )
-                if result["sha256"] != entry.sha256:
-                    raise HTTPException(status_code=400, detail=f"checksum mismatch for {rel}")
-            result = engine.complete_upload(device.device_id, session["upload_id"])
-            result["save_id"] = resolved
-            result["download_url"] = f"{settings.public_url}/api/v1/bundle/latest?save_id={resolved}"
-            return result
+    @app.post("/api/v1/bundle/sync")
+    async def bundle_sync(
+        request: Request,
+        x_save_id: str | None = Header(default=None),
+        device=Depends(require_device),
+    ) -> dict[str, Any]:
+        """Sync one ZIP archive from Shortcuts without client-side hashing."""
+        limit = settings.server.max_upload_mb * 1024 * 1024
+        declared = request.headers.get("content-length")
+        if declared:
+            try:
+                if int(declared) > limit:
+                    raise HTTPException(status_code=413, detail="archive is too large")
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="invalid Content-Length") from exc
+
+        staging = settings.paths.data / "staging" / f"shortcut_{uuid.uuid4().hex}"
+        staging.mkdir(parents=True, exist_ok=False)
+        archive_path = staging / ".upload.zip"
+        received = 0
+        try:
+            with archive_path.open("wb") as target:
+                async for chunk in request.stream():
+                    received += len(chunk)
+                    if received > limit:
+                        raise HTTPException(status_code=413, detail="archive is too large")
+                    target.write(chunk)
+
+            try:
+                archive = zipfile.ZipFile(archive_path)
+            except (OSError, zipfile.BadZipFile) as exc:
+                raise HTTPException(status_code=400, detail="request body is not a valid ZIP archive") from exc
+
+            max_total = limit
+            total_uncompressed = 0
+            file_count = 0
+            entries: list[tuple[zipfile.ZipInfo, str]] = []
+            seen: set[str] = set()
+            try:
+                with archive:
+                    for item in archive.infolist():
+                        if item.is_dir():
+                            continue
+                        try:
+                            relative = safe_relpath(item.filename)
+                        except ValueError as exc:
+                            raise HTTPException(status_code=400, detail=f"unsafe archive path: {item.filename!r}") from exc
+                        mode = item.external_attr >> 16
+                        if stat.S_ISLNK(mode):
+                            raise HTTPException(status_code=400, detail="symbolic links are not allowed")
+                        normalized = relative.casefold()
+                        if normalized in seen:
+                            raise HTTPException(status_code=400, detail=f"duplicate archive path: {relative}")
+                        seen.add(normalized)
+                        file_count += 1
+                        total_uncompressed += item.file_size
+                        if file_count > settings.server.max_save_files:
+                            raise HTTPException(status_code=413, detail="archive contains too many files")
+                        if item.file_size > limit or total_uncompressed > max_total:
+                            raise HTTPException(status_code=413, detail="expanded archive is too large")
+                        entries.append((item, relative))
+
+                    if not entries:
+                        raise HTTPException(status_code=400, detail="archive contains no files")
+
+                    root_names = {relative for _, relative in entries}
+                    if "SaveGameInfo" not in root_names:
+                        wrappers = {
+                            relative.split("/", 1)[0]
+                            for _, relative in entries
+                            if "/" in relative
+                            and f"{relative.split('/', 1)[0]}/SaveGameInfo" in root_names
+                        }
+                        if len(wrappers) == 1:
+                            wrapper = next(iter(wrappers))
+                            if all(relative.startswith(f"{wrapper}/") for _, relative in entries):
+                                entries = [
+                                    (item, relative[len(wrapper) + 1 :])
+                                    for item, relative in entries
+                                ]
+
+                    for item, relative in entries:
+                        destination = safe_join(staging, relative)
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        written = 0
+                        with archive.open(item) as source, destination.open("wb") as target:
+                            while True:
+                                chunk = source.read(1024 * 1024)
+                                if not chunk:
+                                    break
+                                written += len(chunk)
+                                if written > limit or written > item.file_size:
+                                    raise HTTPException(status_code=413, detail="expanded archive entry is too large")
+                                target.write(chunk)
+                        if written != item.file_size:
+                            raise HTTPException(status_code=400, detail=f"truncated archive entry: {relative}")
+            except zipfile.BadZipFile as exc:
+                raise HTTPException(status_code=400, detail="invalid ZIP entry") from exc
+
+            archive_path.unlink()
+            resolved = x_save_id
+            if resolved and not _valid_save_id(resolved):
+                raise HTTPException(status_code=400, detail="invalid save_id")
+            if not resolved:
+                resolved = _infer_save_id(staging)
+            if not resolved:
+                resolved = _resolve_save_id(None)
+            return _sync_staged_bundle(staging, resolved, device.device_id)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
