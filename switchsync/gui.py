@@ -693,6 +693,15 @@ class SwitchSyncApp:
         self.tree.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=(0, 12))
         tree_scroll.pack(side="right", fill="y", padx=(0, 8), pady=(0, 12))
         self.tree.bind("<<TreeviewSelect>>", self._on_game_select)
+        self.games_empty = tk.Label(
+            table_inner,
+            text="No games found yet. Open a game in Ryujinx or sync from the phone, then click Refresh.",
+            bg=CARD,
+            fg=FAINT,
+            font=(FONT, 9),
+            justify="center",
+            wraplength=360,
+        )
 
         detail_card, detail_inner = card(main, padding=18)
         detail_card.grid(row=0, column=1, sticky="nsew")
@@ -2016,6 +2025,10 @@ class SwitchSyncApp:
             if self.snapshot.games
             else "No saves found yet"
         )
+        if self.snapshot.games:
+            self.games_empty.pack_forget()
+        else:
+            self.games_empty.pack(side="bottom", pady=18)
         if previous in self.tree_ids:
             self.tree.selection_set(previous)
             self.tree.see(previous)
