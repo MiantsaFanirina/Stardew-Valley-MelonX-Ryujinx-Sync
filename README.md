@@ -18,7 +18,8 @@ continue on the PC.
 
 **New here? [Start with the quick start](#quick-start).**
 
-**Jump to:** [Quick start](#quick-start) | [Download](#step-1-install-switchsync) |
+**Jump to:** [Quick start](#quick-start) | [Tour of the window](#a-tour-of-the-window) |
+[Download](#step-1-install-switchsync) |
 [iPhone setup](#step-2-set-up-your-iphone) | [iCloud on Windows](#step-3-put-icloud-drive-on-your-pc) |
 [First sync](#step-4-do-the-first-sync) | [Daily use](#daily-use) |
 [Troubleshooting](#troubleshooting) | [FAQ](#frequently-asked-questions)
@@ -46,6 +47,24 @@ flowchart LR
     pc -->|"SwitchSync<br/>when Ryujinx closes"| cloud
     cloud -->|"AutoSyncMelonX<br/>when MelonX opens"| phone
 ```
+
+## A tour of the window
+
+<img src="assets/screenshots/dashboard.png" alt="The SwitchSync window showing the dashboard" width="860">
+
+The window has five tabs across the top:
+
+| Tab | What it is for |
+| --- | --- |
+| **Dashboard** | Your games, the live sync state, and the buttons you use most: **Start sync**, **Stop**, **Check now**, and **Sync now**. |
+| **Backups** | Copies kept from before a save was replaced. Older copies rotate out automatically. |
+| **Activity log** | A plain list of every check, copy, backup, and error. |
+| **Settings** | The two folder paths, the startup checkbox, and the background-sync controls. |
+| **Setup & help** | The first-time checklist and both iPhone shortcut links. |
+
+The four cards at the top of the Dashboard answer the questions people ask first:
+is background sync running, is Ryujinx open, is iCloud connected, and how many
+games SwitchSync found.
 
 ## Before you begin
 
