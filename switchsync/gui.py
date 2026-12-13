@@ -282,6 +282,7 @@ class SwitchSyncApp:
         self.nav_buttons: dict[str, tk.Button] = {}
         self.backup_rows: list[str] = []
         self.tray_icon = None
+        self._saved_geometry: str | None = None
 
         self._configure_window()
         self._build_styles()
@@ -2396,6 +2397,8 @@ class SwitchSyncApp:
 
     def _restore_window(self) -> None:
         try:
+            if self._saved_geometry:
+                self.root.geometry(self._saved_geometry)
             self.root.deiconify()
             self.root.lift()
             self.root.focus_force()
@@ -2406,7 +2409,12 @@ class SwitchSyncApp:
 
     def _hide_window(self) -> None:
         try:
+            try:
+                self._saved_geometry = self.root.geometry()
+            except Exception:
+                pass
             self.root.withdraw()
+            self._toast("SwitchSync is still running in the background.")
         except Exception:
             pass
 
@@ -2474,7 +2482,13 @@ def run_gui(config: Config, config_path: Path | None = None) -> int:
     try:
         import ctypes
 
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        # Per-monitor DPI awareness v2 gives crisp rendering at every scale.
+        try:
+            ctypes.windll.user32.SetProcessDpiAwarenessContext(
+                ctypes.c_void_p(-4)  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+            )
+        except Exception:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         pass
     root = tk.Tk()
