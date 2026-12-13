@@ -32,6 +32,8 @@ function Build-Exe([string]$python, [string]$arch) {
         --name SwitchSync `
         --icon $icon `
         --add-data "$icon;." `
+        --hidden-import pystray `
+        --hidden-import PIL `
         --distpath "dist\$arch" `
         --workpath "build\$arch" `
         --specpath "build\$arch" `

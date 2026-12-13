@@ -21,6 +21,15 @@ from typing import Callable
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+try:
+    import pystray
+    from PIL import Image
+    _TRAY_AVAILABLE = True
+except Exception:  # pragma: no cover - tray is optional
+    pystray = None  # type: ignore[assignment]
+    Image = None  # type: ignore[assignment]
+    _TRAY_AVAILABLE = False
+
 from . import __version__
 from .cli import force_pair, load_world, run_event, sync_now
 from .config import Config, save_config
@@ -264,6 +273,7 @@ class SwitchSyncApp:
         self.pages: dict[str, tk.Frame] = {}
         self.nav_buttons: dict[str, tk.Button] = {}
         self.backup_rows: list[str] = []
+        self.tray_icon = None
 
         self._configure_window()
         self._build_styles()
@@ -280,6 +290,8 @@ class SwitchSyncApp:
         self._tick()
         self.results_after = self.root.after(100, self._drain_results)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        if _TRAY_AVAILABLE:
+            self._start_tray()
 
     # ------------------------------------------------------------------ shell
 
@@ -2257,8 +2269,97 @@ class SwitchSyncApp:
         except OSError as exc:
             messagebox.showwarning("SwitchSync", f"Could not open {path}.\n\n{exc}")
 
+    # --------------------------------------------------------------- tray
+
+    def _icon_image(self) -> "Image":
+        candidates = [
+            Path(getattr(sys, "_MEIPASS", "")) / "switchsync.ico",
+            Path(__file__).resolve().parent.parent / "assets" / "switchsync.ico",
+        ]
+        for icon in candidates:
+            try:
+                if icon.is_file() and Image is not None:
+                    return Image.open(icon)
+            except Exception:
+                continue
+        if Image is None:
+            raise RuntimeError("Pillow is not available")
+        image = Image.new("RGB", (64, 64), (79, 70, 229))
+        return image
+
+    def _start_tray(self) -> None:
+        if not _TRAY_AVAILABLE or pystray is None:
+            return
+        try:
+            image = self._icon_image()
+        except Exception:
+            return
+        menu = pystray.Menu(
+            pystray.MenuItem(
+                "Open / Show", lambda icon, item: self.root.after(0, self._restore_window), default=True
+            ),
+            pystray.MenuItem(
+                "Hide", lambda icon, item: self.root.after(0, self._hide_window)
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                "Exit", lambda icon, item: self.root.after(0, self._exit_app)
+            ),
+        )
+        self.tray_icon = pystray.Icon("SwitchSync", image, "SwitchSync", menu)
+
+        def runner() -> None:
+            try:
+                self.tray_icon.run()
+            except Exception:
+                pass
+
+        threading.Thread(target=runner, daemon=True).start()
+
+    def _restore_window(self) -> None:
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+            self.root.attributes("-topmost", True)
+            self.root.after(200, lambda: self.root.attributes("-topmost", False))
+        except Exception:
+            pass
+
+    def _hide_window(self) -> None:
+        try:
+            self.root.withdraw()
+        except Exception:
+            pass
+
+    def _stop_tray(self) -> None:
+        icon = self.tray_icon
+        if icon is not None:
+            try:
+                icon.stop()
+            except Exception:
+                pass
+            self.tray_icon = None
+
+    def _exit_app(self) -> None:
+        if self.closing:
+            return
+        self.closing = True
+        try:
+            self.root.after_cancel(self.results_after)
+        except Exception:
+            pass
+        self._stop_tray()
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
     def _on_close(self) -> None:
         if self.closing:
+            return
+        if _TRAY_AVAILABLE and self.tray_icon is not None:
+            self._hide_window()
             return
         running = single_instance_exists()
         if running:
@@ -2280,6 +2381,7 @@ class SwitchSyncApp:
             self.root.after_cancel(self.results_after)
         except Exception:
             pass
+        self._stop_tray()
         self.root.destroy()
 
 
