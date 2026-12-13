@@ -188,3 +188,12 @@ The exe is windowed; the sign-in task runs "SwitchSync.exe watch".
 build.ps1 needs 64-bit Python, 32-bit Python 3.12, and Inno Setup 6.
 It writes dist\x64, dist\x86, and installer\output\SwitchSync-Setup-x64.exe,
 SwitchSync-Setup-x86.exe, and SwitchSync-Setup-ARM64.exe.
+
+
+Support SwitchSync
+------------------
+SwitchSync is free and open source, and it is open to any contributor. If it
+helped you, buying me a coffee would help keep it going:
+
+    https://buymeacoffee.com/miantsafanirina
+

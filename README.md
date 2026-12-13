@@ -14,28 +14,28 @@ picks the save up, and the next phone session gets the PC progress back.
 Open **SwitchSync** from the Start menu. The window is the control panel for the
 hidden watcher; it is safe to close it while syncing continues.
 
-- **Dashboard** — the live sync state of every game, with the iCloud folder id,
+- **Dashboard** - the live sync state of every game, with the iCloud folder id,
   the Ryujinx folder id, the newest side, changed file counts, and the last sync
   time. The four cards at the top show background sync, whether Ryujinx is open,
   the iCloud connection, and the number of games found.
-- **Start sync / Stop** — start or stop the hidden watcher without touching
+- **Start sync / Stop** - start or stop the hidden watcher without touching
   Windows settings.
-- **Check now** — reads both sides and reports what a sync would do. It never
+- **Check now** - reads both sides and reports what a sync would do. It never
   changes a save file.
-- **Sync now** — copies in both directions immediately, newest side wins, and
+- **Sync now** - copies in both directions immediately, newest side wins, and
   backs up every file it replaces.
-- **Get from iPhone / Send to iPhone** — copy one selected game in the direction
+- **Get from iPhone / Send to iPhone** - copy one selected game in the direction
   you choose. This is the explicit override when you know which side should win.
-- **Backups** — every save that was about to be replaced, every renamed header,
+- **Backups** - every save that was about to be replaced, every renamed header,
   and every removed duplicate copy, newest first. Double-click a row to open it.
-- **Activity log** — the same log the background watcher writes, refreshed while
+- **Activity log** - the same log the background watcher writes, refreshed while
   the window is open.
-- **Settings** — folder pickers for the iCloud export and the Ryujinx data
+- **Settings** - folder pickers for the iCloud export and the Ryujinx data
   folder, auto-detection when a field is empty, delays, poll interval, backups
   kept, free-space guard, process names, title filters, a **Run background
   sync** checkbox, and a **Start SwitchSync when I sign in to Windows**
   checkbox.
-- **Setup & help** — the first-time checklist, both iPhone shortcut links, and
+- **Setup & help** - the first-time checklist, both iPhone shortcut links, and
   the safety rules in one place.
 
 Closing the window asks whether to keep or stop background sync. Turning off
@@ -118,16 +118,16 @@ Install both shortcuts in the iOS **Shortcuts** app. Tap each link on the phone
 and choose **Add Shortcut**:
 
 - [AutoSyncMelonX](https://www.icloud.com/shortcuts/c886abf067454190a38b3d2f8f49ef68)
-  — runs **when MelonX opens**. It brings the newest save from iCloud onto the
+  - runs **when MelonX opens**. It brings the newest save from iCloud onto the
   phone before you play.
 - [AutoUploadMelonX](https://www.icloud.com/shortcuts/e7b05fccf32f4676a5d094bf49b20fb7)
-  — runs **when MelonX closes**. It sends the phone save to iCloud so the PC can
+  - runs **when MelonX closes**. It sends the phone save to iCloud so the PC can
   pick it up.
 
 Then create the shared folder:
 
 1. Open the **Files** app and go to **iCloud Drive**.
-2. Create a folder named exactly `switchsave` — lowercase, no space — at the top
+2. Create a folder named exactly `switchsave` - lowercase, no space - at the top
    level of iCloud Drive, not inside another folder.
 
 If a shortcut does not run automatically, add it to the MelonX open/close
@@ -190,23 +190,23 @@ automatically". The Settings page writes this file for you.
 }
 ```
 
-- `icloud_switchsave` — the folder that holds `save`. Auto-detected under
+- `icloud_switchsave` - the folder that holds `save`. Auto-detected under
   `%USERPROFILE%\iCloudDrive\switchsave`, `%USERPROFILE%\iCloud Drive\switchsave`,
   or `iCloudDrive\switchsave` on any drive.
-- `ryujinx_data` — the Ryujinx user-data folder. Auto-detected under
+- `ryujinx_data` - the Ryujinx user-data folder. Auto-detected under
   `%APPDATA%\Ryujinx` or `%LOCALAPPDATA%\Ryujinx`, including portable installs.
-- `SWITCHSYNC_ICLOUD` / `SWITCHSYNC_RYUJINX` — environment variables that
+- `SWITCHSYNC_ICLOUD` / `SWITCHSYNC_RYUJINX` - environment variables that
   override the two paths.
-- `ryujinx_process_names` — program names that mean "Ryujinx is open".
-- `open_delay_seconds` / `close_delay_seconds` — wait for Ryujinx to finish
+- `ryujinx_process_names` - program names that mean "Ryujinx is open".
+- `open_delay_seconds` / `close_delay_seconds` - wait for Ryujinx to finish
   writing before a check.
-- `poll_interval_seconds` — how often process state is polled.
-- `idle_check_seconds` — how often both sides are checked while Ryujinx is
+- `poll_interval_seconds` - how often process state is polled.
+- `idle_check_seconds` - how often both sides are checked while Ryujinx is
   closed.
-- `backup_history` — backups kept per game.
-- `sync_title_ids` — title ids to handle. Empty means every game.
-- `stop_file` — the file the window creates to ask the watcher to stop.
-- `minimum_free_bytes` — free space that must remain after a copy.
+- `backup_history` - backups kept per game.
+- `sync_title_ids` - title ids to handle. Empty means every game.
+- `stop_file` - the file the window creates to ask the watcher to stop.
+- `minimum_free_bytes` - free space that must remain after a copy.
 
 ## The iPhone shortcuts
 
@@ -243,12 +243,12 @@ same commands. The sign-in task runs `SwitchSync.exe watch`.
 
 ## Files the app keeps
 
-- `logs\sync.log` — every check, copy, backup, and error.
-- `state\sync_state.json` — the last synchronized version of each save. Delete it
+- `logs\sync.log` - every check, copy, backup, and error.
+- `state\sync_state.json` - the last synchronized version of each save. Delete it
   to start the baseline over; the next check rebuilds it without copying.
-- `state\stop.request` — a one-shot request the window writes to stop the
+- `state\stop.request` - a one-shot request the window writes to stop the
   watcher. The watcher deletes it on exit.
-- `backups\` — replaced saves, renamed headers, and moved duplicates. Old
+- `backups\` - replaced saves, renamed headers, and moved duplicates. Old
   per-game backups are pruned to `backup_history`; header and duplicate
   archives are kept.
 
@@ -302,3 +302,10 @@ emulation, as described above.
 ```powershell
 python -m pytest -q
 ```
+
+## Support SwitchSync
+
+SwitchSync is free and open source, and it is open to any contributor. If it
+helped you, buying me a coffee would help keep it going:
+
+https://buymeacoffee.com/miantsafanirina
