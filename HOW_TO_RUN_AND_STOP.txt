@@ -1,0 +1,138 @@
+SwitchSync - how to run and stop
+================================
+
+What this program does
+----------------------
+It copies Switch saves between the MelonX export in iCloud Drive
+(switchsave) and Ryujinx on this PC.
+
+It starts with Windows and runs hidden and never stops. It copies when
+Ryujinx opens and when it closes. While Ryujinx is closed it also checks
+both sides every 15 seconds, so a new save on the phone or on the PC is
+copied without starting the game. When the two copies of a game differ,
+the newest save wins. The old copy is kept in the backups folder. If a game
+has a save on one side only, the app makes a matching folder on the other
+side and copies the save into it.
+
+Folder of the program: C:\Users\miant\OneDrive\Documents\DEV\switchsyncupdated
+Program file:          C:\Users\miant\OneDrive\Documents\DEV\switchsyncupdated\SwitchSync.exe
+Log file:              C:\Users\miant\OneDrive\Documents\DEV\switchsyncupdated\logs\sync.log
+Settings:              C:\Users\miant\OneDrive\Documents\DEV\switchsyncupdated\config.json
+Backups:               C:\Users\miant\OneDrive\Documents\DEV\switchsyncupdated\backups
+
+
+How to start it
+---------------
+It is installed. Windows starts SwitchSync.exe on its own when you sign
+in. The exe starts the watcher with no argument. You do not have to do
+anything.
+
+To start it now without waiting for the next sign-in, open PowerShell and
+run:
+
+    Start-ScheduledTask -TaskName SwitchSync
+
+
+How to check that it runs
+-------------------------
+Open PowerShell and run:
+
+    Get-ScheduledTask -TaskName SwitchSync | Select-Object State
+
+"Running" means it is active. "Ready" means it is installed but not
+running now.
+
+To see the program itself:
+
+    Get-Process SwitchSync
+
+To see what it did, read the log:
+
+    Get-Content .\logs\sync.log -Tail 30
+
+
+How to stop it
+--------------
+Stop it for this session only. It starts again at the next sign-in:
+
+    Stop-ScheduledTask -TaskName SwitchSync
+
+Stop it for good and remove it from startup:
+
+    powershell -ExecutionPolicy Bypass -File .\uninstall_startup.ps1
+
+To put it back on startup after that:
+
+    powershell -ExecutionPolicy Bypass -File .\install_startup.ps1
+
+
+How to build the exe again
+--------------------------
+The exe has no window. Build it again after you change the code:
+
+    python -m pip install pyinstaller
+    python -m PyInstaller --onefile --noconsole --name SwitchSync --distpath dist --workpath build --specpath build run_sync.py
+    copy dist\SwitchSync.exe .
+
+Keep the exe in the program folder. It finds config.json, logs, state and
+backups in the folder where the exe sits.
+
+
+How to use the program by hand
+------------------------------
+The exe has no window, so it writes its messages to the log only. To see
+the messages in a window, use Python instead. Close Ryujinx first, then
+open PowerShell in the program folder and run:
+
+    python -m switchsync inspect    Show which save folder is which game.
+    python -m switchsync dry-run    Show what a session would copy. Copies nothing.
+
+These two change no save files.
+
+To watch with messages in the window:
+
+    python -m switchsync watch
+
+Press Ctrl+C to stop it.
+
+
+How to pick one side by hand
+----------------------------
+Close Ryujinx first. Then run one of these:
+
+    python -m switchsync adopt --direction pull --title <title id>
+    python -m switchsync adopt --direction push --title <title id>
+
+pull  copies iCloud into Ryujinx for that game.
+push  copies Ryujinx into iCloud for that game.
+
+Example title id for Stardew Valley: 0100e65002bb8000
+
+The game is found by the title id inside the save, not by the folder
+number. An empty sync_title_ids list in config.json means every game.
+
+
+Where to restore an old save
+----------------------------
+Every copy is backed up before it is replaced. Look in the backups
+folder. Each backup is named with the time and the game. The five
+newest copies of each game are kept. You can set backup_history in
+config.json.
+
+
+If something looks wrong
+------------------------
+1. Stop the program:
+
+       Stop-ScheduledTask -TaskName SwitchSync
+
+2. Read the end of the log:
+
+       Get-Content .\logs\sync.log -Tail 50
+
+3. Run a dry run. It copies nothing:
+
+       python -m switchsync dry-run
+
+4. Copy the files from a backup folder back into the game save folder,
+   or use adopt to force the side you want.

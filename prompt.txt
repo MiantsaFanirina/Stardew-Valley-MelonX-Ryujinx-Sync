@@ -1,0 +1,316 @@
+# Task: Build an Automatic iCloud ↔ Ryujinx Save Synchronizer for Windows
+
+## Objective
+
+Build a fully automatic Windows application/script that synchronizes my Nintendo Switch game saves between:
+
+- **iCloud Drive:** `switchsave` folder, containing the save exported from MelonX on my iPhone.
+- **Ryujinx:** The local save directory used by my Ryujinx emulator on Windows.
+
+The synchronization must be triggered by Ryujinx opening and closing.
+
+The most important requirement is that you MUST inspect the actual folder structures on my computer before implementing anything. Do not assume how MelonX stores its saves or how the iCloud folder is organized.
+
+---
+
+## PHASE 1: Inspect the existing environment (MANDATORY)
+
+Before writing the synchronization logic, inspect my computer.
+
+### 1. Locate and inspect the iCloud folder
+
+Find the actual iCloud Drive location on Windows.
+
+Locate the folder named `switchsave`.
+
+Inspect its complete directory structure recursively.
+
+Determine:
+
+- Whether it contains folders or individual files.
+- Whether the save is compressed in ZIP or another archive.
+- Whether it contains multiple save files.
+- Whether there are metadata files.
+- Whether there are nested directories.
+- Which files are actual game saves.
+- Whether MelonX uses a particular directory hierarchy.
+- Whether multiple versions or backups already exist.
+
+Do not modify, rename, delete, or overwrite anything during this inspection.
+
+Produce a readable report of the discovered structure.
+
+### 2. Locate and inspect Ryujinx
+
+Find the Ryujinx installation and its user data directory.
+
+Identify the actual save directory for my games.
+
+If necessary, inspect Ryujinx configuration and application data to locate it.
+
+If multiple games or save directories exist, identify the correct save corresponding to the iCloud save.
+
+Do not assume a hardcoded Ryujinx directory.
+
+### 3. Compare both structures
+
+Analyze the differences between the iCloud save structure and Ryujinx save structure.
+
+Determine exactly:
+
+- Which files need to be copied.
+- Which folders need to be created.
+- Whether extraction or repackaging is necessary.
+- Whether files need to be renamed.
+- Whether the iCloud structure must be preserved.
+- How to correctly transfer a save from MelonX to Ryujinx.
+- How to correctly transfer a save from Ryujinx back to MelonX.
+
+The synchronization must adapt to the actual discovered structures.
+
+**IMPORTANT:** Do not start implementing the copy logic until this inspection is complete.
+
+If an essential detail cannot be determined automatically, ask me before proceeding.
+
+---
+
+## PHASE 2: Synchronization behavior
+
+The application must monitor Ryujinx's process.
+
+### A. When Ryujinx opens
+
+1. Detect when Ryujinx.exe starts.
+2. Wait until Ryujinx has initialized sufficiently to avoid accessing files during startup.
+3. Inspect the iCloud `switchsave` folder.
+4. Verify that iCloud files are locally available and fully downloaded.
+5. Compare the iCloud save against the local Ryujinx save.
+
+The decision must be:
+
+- If the iCloud save is newer than the last synchronized version, pull the iCloud save into Ryujinx.
+- If the iCloud save has not changed since the last synchronization, do nothing.
+- If Ryujinx has a newer unsynchronized save from a previous session, handle it safely without overwriting it with an older iCloud version.
+- If the two sides have conflicting changes, preserve both and report the conflict.
+
+**VERY IMPORTANT:** Do not push the PC save to iCloud when Ryujinx opens.
+
+The opening operation is primarily intended to check whether the iPhone has a newer save and, if necessary, update Ryujinx before gameplay.
+
+### B. While Ryujinx is running
+
+- Monitor the Ryujinx process.
+- Do not synchronize files while the game is actively writing its save.
+- Do not overwrite the active game save.
+- Avoid unnecessary iCloud operations.
+
+### C. When Ryujinx closes
+
+1. Detect that Ryujinx.exe has completely terminated.
+2. Wait a few seconds to ensure all save writes are finished.
+3. Inspect the Ryujinx save directory.
+4. Compare the local save against the last synchronized version.
+5. If the PC save has changed, prepare it for MelonX's expected folder structure.
+6. Copy or package the updated save into the iCloud `switchsave` folder.
+7. Preserve the folder structure expected by MelonX.
+8. Verify that the resulting files match the source.
+9. Record the successful synchronization.
+
+**IMPORTANT:** When Ryujinx closes, the PC save should become the latest shared save and be pushed to iCloud, provided it has actually changed and no unresolved conflict exists.
+
+---
+
+## PHASE 3: Reliable change detection
+
+Do not rely exclusively on Windows file modification timestamps.
+
+iCloud can change timestamps during downloads, uploads, or synchronization.
+
+Implement a reliable synchronization tracking system.
+
+Maintain a local metadata file containing:
+
+- Last synchronized timestamp.
+- Last synchronized file hashes.
+- Last known iCloud save version.
+- Last known Ryujinx save version.
+- File paths and relative directory structures.
+- Synchronization direction.
+- Synchronization status.
+
+Use SHA-256 hashes to determine whether file contents have actually changed.
+
+Use timestamps as additional information, not as the sole source of truth.
+
+The system must distinguish between:
+
+1. iCloud changed.
+2. Ryujinx changed.
+3. Both changed independently.
+4. Neither changed.
+
+Never overwrite a save just because its modification timestamp is newer if its contents have not actually changed.
+
+---
+
+## PHASE 4: Data safety
+
+Save files are important. Data loss is unacceptable.
+
+Implement the following protections:
+
+- Create a backup before every overwrite.
+- Never delete an existing save during synchronization.
+- Never synchronize incomplete files.
+- Use temporary files during copying.
+- Verify SHA-256 hashes after copying.
+- Only replace destination files after verification.
+- Keep a configurable backup history.
+- Handle missing files and directories safely.
+- Detect conflicts rather than blindly choosing one version.
+- Never modify unrelated game saves.
+
+If iCloud is unavailable, offline, or still downloading:
+
+- Do not attempt to push an older save.
+- Do not overwrite the local Ryujinx save.
+- Record the problem in the log.
+- Retry safely when iCloud becomes available.
+
+---
+
+## PHASE 5: Automatic Windows startup
+
+The synchronization service must start automatically when Windows starts.
+
+Use Windows Task Scheduler or another reliable Windows-native mechanism.
+
+Requirements:
+
+- No manual interaction required.
+- Run in the background.
+- No permanently visible terminal window.
+- Detect Ryujinx even if it starts several hours after Windows boots.
+- Continue monitoring until Windows shuts down.
+- Avoid starting multiple instances of the synchronizer.
+
+When Ryujinx is not running, do not automatically push or pull saves. The synchronization should be triggered by the Ryujinx session lifecycle.
+
+---
+
+## PHASE 6: Logging and diagnostics
+
+Create a log file containing:
+
+- Windows startup detection.
+- Ryujinx process detection.
+- iCloud folder availability.
+- Save inspection results.
+- Detected changes.
+- Synchronization direction.
+- Files copied.
+- Hash verification results.
+- Backups created.
+- Errors and retries.
+- Ryujinx closing detection.
+
+Use readable messages with timestamps.
+
+Example:
+
+[08:00:00] Synchronizer started.
+[08:15:10] Ryujinx detected.
+[08:15:12] Checking iCloud save.
+[08:15:13] iCloud save unchanged.
+[08:15:13] No synchronization necessary.
+[09:30:00] Ryujinx closed.
+[09:30:05] Checking local save.
+[09:30:06] Local save modified.
+[09:30:07] Preparing MelonX-compatible structure.
+[09:30:09] Uploading updated save to iCloud.
+[09:30:12] SHA-256 verification successful.
+[09:30:12] Synchronization completed.
+
+---
+
+## PHASE 7: Implementation requirements
+
+Use Python 3 on Windows.
+
+Choose reliable libraries and Windows APIs where necessary.
+
+The code should be:
+
+- Modular.
+- Well documented.
+- Easy to maintain.
+- Compatible with Windows 10 and Windows 11.
+- Efficient, with minimal CPU and memory consumption.
+- Resilient to iCloud synchronization delays.
+
+Separate the implementation into logical modules, such as:
+
+- Environment discovery.
+- iCloud folder inspection.
+- Ryujinx detection.
+- Save structure mapping.
+- Change detection.
+- Synchronization engine.
+- Backup management.
+- Logging.
+- Windows startup installation.
+
+Do not hardcode paths discovered during development without making them configurable.
+
+Store configuration in a readable JSON file.
+
+---
+
+## PHASE 8: Testing before activation
+
+Before enabling automatic synchronization:
+
+1. Show me the discovered iCloud folder structure.
+2. Show me the discovered Ryujinx save directory.
+3. Explain the mapping between the two structures.
+4. Show me what files will be copied in each direction.
+5. Perform a dry-run test without modifying anything.
+6. Test both synchronization directions using backups or test copies.
+7. Verify the resulting directory structures.
+8. Ask for my approval before enabling automatic synchronization.
+
+Do not risk my real save files during testing.
+
+---
+
+## Final deliverables
+
+Provide:
+
+1. Complete Python source code.
+2. All required supporting files.
+3. Configuration JSON.
+4. Automatic Windows startup installation script.
+5. Uninstallation script.
+6. A README explaining installation and troubleshooting.
+7. A clear explanation of the discovered iCloud and Ryujinx folder structures.
+
+The final result must be a working automatic synchronizer, not just an example or pseudocode.
+
+## Final priority
+
+The actual MelonX save structure inside iCloud is the source of truth for determining the iCloud-side layout.
+
+Ryujinx's actual save structure is the source of truth for determining the PC-side layout.
+
+Build the synchronization mapping between them based on inspection, not assumptions.
+
+**Expected behavior:**
+
+- Windows starts → synchronizer runs in background.
+- Ryujinx opens → check iCloud; pull only if iCloud contains a genuinely newer unsynchronized save.
+- Ryujinx runs → do not touch active saves.
+- Ryujinx closes → push the updated PC save to iCloud in MelonX-compatible structure.
+- Next iPhone session → MelonX can access the updated save through iCloud.
+
+Everything should happen automatically after initial setup and approval.

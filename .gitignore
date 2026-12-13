@@ -1,30 +1,15 @@
 __pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
+*.pyc
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
-*.tsbuildinfo
-build/
-prompt.txt
-node_modules/
-.next/
-.vercel/
+.freebuff/
 
-# runtime state (never commit secrets, saves or logs)
-data/
+# Build output
+build/
+dist/
+*.exe
+*.spec
+
+# Local runs: real save backups, logs and sync state stay on this PC
 backups/
 logs/
-config/stardewsync.toml
-config/*.local.toml
-config/vercel-agent.json
-config/vercel-secrets.json
-config/tls/*.pem
-config/tls/*.key
-*.sqlite3
-*.db
-*.log
-.DS_Store
-Thumbs.db
+state/
