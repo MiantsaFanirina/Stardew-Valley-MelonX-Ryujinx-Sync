@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 if getattr(sys, "frozen", False):
@@ -31,6 +31,7 @@ class Config:
     state_file: str = "state/sync_state.json"
     log_file: str = "logs/sync.log"
     backup_dir: str = "backups"
+    stop_file: str = "state/stop.request"
     minimum_free_bytes: int = 200 * 1024 * 1024
 
     def path(self, relative: str) -> Path:
@@ -50,5 +51,21 @@ def load_config(path: Path | None = None) -> Config:
     if not config_path.is_file():
         return Config()
     raw = json.loads(config_path.read_text(encoding="utf-8"))
-    known = {field_name: raw[field_name] for field_name in Config.__dataclass_fields__ if field_name in raw}
+    known = {
+        item.name: raw[item.name]
+        for item in fields(Config)
+        if item.name in raw
+    }
     return Config(**known)
+
+
+def save_config(config: Config, path: Path | None = None) -> Path:
+    """Write the configuration as readable JSON next to the program."""
+    config_path = path or DEFAULT_CONFIG_PATH
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = config_path.with_suffix(config_path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(asdict(config), indent=2) + "\n", encoding="utf-8"
+    )
+    temporary.replace(config_path)
+    return config_path

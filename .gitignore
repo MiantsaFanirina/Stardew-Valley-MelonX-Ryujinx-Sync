@@ -8,6 +8,7 @@ build/
 dist/
 *.exe
 *.spec
+installer/output/
 
 # Local runs: real save backups, logs and sync state stay on this PC
 backups/

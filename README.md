@@ -1,113 +1,304 @@
 # SwitchSync
 
-SwitchSync copies Nintendo Switch saves between the MelonX export in iCloud Drive and Ryujinx on this PC. It runs in the background, pulls from iCloud when Ryujinx opens, and pushes the PC save back to iCloud when Ryujinx closes.
+SwitchSync keeps one Nintendo Switch save the same on two devices: **MelonX on
+the iPhone** and **Ryujinx on the Windows PC**. It moves saves through the
+`switchsave` folder in iCloud Drive, backed by SHA-256 checks and automatic
+backups.
 
-Saves are matched by the game stored inside each save, not by the numbered folder name.
+It ships as a normal Windows app with an installer, a desktop window, and a
+hidden background watcher. After setup you just play: the phone saves, the PC
+picks the save up, and the next phone session gets the PC progress back.
 
-## Which save is which game
+## The window
 
-MelonX and Ryujinx each number save folders themselves (`0000000000000001`, `000000000000000a`, and so on). Those numbers are not title ids. The same number is a different game on the two sides:
+Open **SwitchSync** from the Start menu. The window is the control panel for the
+hidden watcher; it is safe to close it while syncing continues.
 
-| Game | Title id | iCloud folder | Ryujinx folder |
-| --- | --- | --- | --- |
-| The Legend of Zelda: Breath of the Wild | `01007ef00011e000` | `0000000000000001` | `0000000000000001` |
-| Prince of Persia: The Lost Crown | `0100210019428000` | `0000000000000002` | `0000000000000002` |
-| Hogwarts Legacy | `0100f7e00c70e000` | `0000000000000004` | `0000000000000004` |
-| Mortal Kombat 1 | `01006560184e6000` | `0000000000000005` | `0000000000000005` |
-| Animal Crossing: New Horizons (device save) | `01006f8002326000` | `0000000000000006` | `0000000000000006` |
-| Animal Crossing: New Horizons (BCAT save) | `01006f8002326000` | `0000000000000007` | `0000000000000007` |
-| The Legend of Zelda: Tears of the Kingdom | `0100f2c0115b6000` | `0000000000000008` | `0000000000000008` |
-| Hades | `0100535012974000` | `0000000000000009` | `0000000000000009` |
-| Hollow Knight | `0100633007d48000` | `000000000000000a` | not present |
-| Persona 5 Royal | `01005ca01580e000` | `000000000000000b` | `000000000000000a` |
-| Stardew Valley | `0100e65002bb8000` | `000000000000000c` | `000000000000000b` |
+- **Dashboard** — the live sync state of every game, with the iCloud folder id,
+  the Ryujinx folder id, the newest side, changed file counts, and the last sync
+  time. The four cards at the top show background sync, whether Ryujinx is open,
+  the iCloud connection, and the number of games found.
+- **Start sync / Stop** — start or stop the hidden watcher without touching
+  Windows settings.
+- **Check now** — reads both sides and reports what a sync would do. It never
+  changes a save file.
+- **Sync now** — copies in both directions immediately, newest side wins, and
+  backs up every file it replaces.
+- **Get from iPhone / Send to iPhone** — copy one selected game in the direction
+  you choose. This is the explicit override when you know which side should win.
+- **Backups** — every save that was about to be replaced, every renamed header,
+  and every removed duplicate copy, newest first. Double-click a row to open it.
+- **Activity log** — the same log the background watcher writes, refreshed while
+  the window is open.
+- **Settings** — folder pickers for the iCloud export and the Ryujinx data
+  folder, auto-detection when a field is empty, delays, poll interval, backups
+  kept, free-space guard, process names, title filters, a **Run background
+  sync** checkbox, and a **Start SwitchSync when I sign in to Windows**
+  checkbox.
+- **Setup & help** — the first-time checklist, both iPhone shortcut links, and
+  the safety rules in one place.
 
-Persona 5 Royal's iCloud folder has the same name as Stardew Valley's Ryujinx folder. Copying by folder name would overwrite one game with the other.
+Closing the window asks whether to keep or stop background sync. Turning off
+background sync stops the watcher but leaves the sign-in task installed, so it
+starts again at the next sign-in unless you also clear the startup checkbox.
 
-Each save folder contains a 512-byte `ExtraData0` header. Its first 8 bytes are the Switch title id, little-endian. Byte `0x20` is the save type, and bytes `0x22-0x23` are the save index. Animal Crossing has two saves with one title id, so the type is part of the match. The game name comes from Ryujinx's `games/<title id>/gui/metadata.json`.
+## How it decides what to copy
 
-Inside a matched pair, the folder name stays on that emulator. The files copied are the commit directories `0` and `1`, the other save files next to them, and the `ExtraData` headers. `.lock` is left alone.
+Saves are matched by the game title stored inside each save, not by the numbered
+folder name. SwitchSync reads the 512-byte `ExtraData0` header: the first 8 bytes
+are the Switch title id, byte `0x20` is the save type, and bytes `0x22-0x23` are
+the save index. A game can have more than one save, and each is paired on its
+own.
 
-## What was found on this PC
+| When | What happens |
+| --- | --- |
+| Ryujinx opens | Pulls the iCloud save only if that copy is the newest. Never pushes. |
+| Ryujinx runs | Touches no save file. The game is writing them. |
+| Ryujinx closes | Pushes the PC save only if that copy is the newest. Never pulls. |
+| Ryujinx is closed | Checks both sides every 15 seconds, so a save from the phone arrives without opening a game. |
+| One side has the game | Creates the missing folder and copies the save into it. |
+| A header is renamed, e.g. `ExtraData0(1)` | Reads it anyway, restores the plain name, and keeps the old header in `backups\renamed-headers`. |
+| A numbered file matches the plain file | Moves the duplicate into `backups`. A differing numbered file is left alone. |
+| Both sides changed since the last sync | The newest copy wins and the other is backed up first. |
+| An iCloud file is still downloading | Copies nothing. A placeholder is never written over a real save. |
 
-- iCloud export: `C:\Users\miant\iCloudDrive\switchsave\save\<save id>\`
-- Ryujinx saves: `C:\Users\miant\AppData\Roaming\Ryujinx\bis\user\save\<save id>\`
-- Ryujinx program: `C:\Games\switch-emulator\Ryujinx.exe`
+Content is compared with SHA-256, so a save is copied only when something inside
+it really changed. File times choose which copy wins when the two sides differ;
+they never decide whether to copy. Every write goes through a temporary file,
+is verified, and replaces the old copy only after a backup. A failed copy is
+rolled back. A copy is refused if less than 200 MB would remain free. Only one
+SwitchSync watcher runs at a time.
 
-Both sides use the same shape: `ExtraData0`, `ExtraData1`, a `.lock` file, and commit folders `0` and `1`. Those two commit folders are the current and previous copy of one save, not two users. MelonX does not zip the saves.
+## What it needs
 
-Stardew Valley is not the same file set on both sides. iCloud has `FaniriFarm_456716343` plus `startup_preferences`. Ryujinx has `startup_preferences` only, and that file is not byte-for-byte the same. Hollow Knight exists only in the iCloud export; SwitchSync makes the missing Ryujinx folder for it in the lowest free save slot.
+- Windows 10 or 11 (x64, x86, or Windows 11 on ARM).
+- Ryujinx, with each game played once so a save folder exists.
+- iCloud for Windows, signed in with the same Apple ID as the phone, with a
+  top-level `switchsave` folder inside iCloud Drive.
+- One of the installers below, or Python 3.10+ to run from source.
 
-When the two copies differ, the newest save wins. The newest save is the one with the latest file time inside the game files. The copy that loses is backed up in `backups\` before it is replaced.
+## Install
+
+Download the installer for the PC from the
+[releases page](https://github.com/MiantsaFanirina/SwitchSync/releases):
+
+| File | Use it on |
+| --- | --- |
+| `SwitchSync-Setup-x64.exe` | Most Windows 10 and 11 PCs (Intel or AMD 64-bit). |
+| `SwitchSync-Setup-x86.exe` | 32-bit Windows 10, or a 32-bit-only PC. |
+| `SwitchSync-Setup-ARM64.exe` | Windows 11 on ARM (Snapdragon, Surface Pro X, etc.). |
+
+The ARM64 installer contains the x64 build and runs it through the x64 emulation
+built into Windows 11 ARM. A native ARM64 build is not produced because
+PyInstaller cannot cross-compile ARM64 on an x64 build machine. On ARM64 Windows
+11 this is fully supported; on older ARM Windows it is not.
+
+Run the installer and choose:
+
+- **Create a desktop shortcut** (optional).
+- **Start SwitchSync when I sign in to Windows** (recommended). This registers a
+  per-user Task Scheduler task named `SwitchSync` that runs the hidden watcher.
+
+The installer does not need administrator rights. It installs under
+`%LOCALAPPDATA%\Programs\SwitchSync` and keeps `config.json`, `logs`, `state`,
+and `backups` there. Uninstalling stops the watcher and removes the sign-in
+task; it never deletes your saves, backups, or settings.
+
+The portable alternative is `dist\x64\SwitchSync.exe` (or the x86 build) with
+`config.json` beside it. Run `SwitchSync.exe install-startup` to register the
+task by hand.
+
+## First-time setup
+
+Do these three things in order.
+
+### 1. The iPhone
+
+Install both shortcuts in the iOS **Shortcuts** app. Tap each link on the phone
+and choose **Add Shortcut**:
+
+- [AutoSyncMelonX](https://www.icloud.com/shortcuts/c886abf067454190a38b3d2f8f49ef68)
+  — runs **when MelonX opens**. It brings the newest save from iCloud onto the
+  phone before you play.
+- [AutoUploadMelonX](https://www.icloud.com/shortcuts/e7b05fccf32f4676a5d094bf49b20fb7)
+  — runs **when MelonX closes**. It sends the phone save to iCloud so the PC can
+  pick it up.
+
+Then create the shared folder:
+
+1. Open the **Files** app and go to **iCloud Drive**.
+2. Create a folder named exactly `switchsave` — lowercase, no space — at the top
+   level of iCloud Drive, not inside another folder.
+
+If a shortcut does not run automatically, add it to the MelonX open/close
+automation in the Shortcuts app, or run it by hand around each session. Open each
+shortcut once and check its steps so you know which folder it reads and writes.
+
+### 2. iCloud Drive on Windows
+
+Install **iCloud for Windows**, sign in with the same Apple ID, and turn on
+**iCloud Drive**. When `switchsave` appears in File Explorer, right-click it and
+choose **Always keep on this device**. SwitchSync can only read files that iCloud
+has downloaded to the PC; it never copies a file that exists only in the cloud.
+
+### 3. SwitchSync
+
+1. Open SwitchSync. The first scan may take a moment.
+2. Open **Settings**. Both folder fields show what auto-detection found. Use
+   **Browse** to correct either one, then **Save settings**.
+3. On the Dashboard, click **Check now** to confirm every game is paired.
+4. In **Settings**, turn on **Start SwitchSync when I sign in to Windows** if the
+   installer did not already do it.
+5. Turn on **Run background sync** (or click **Start sync** on the Dashboard).
+
+Now play. Close Ryujinx when you stop playing so the newest save can go to
+iCloud.
+
+## Daily use
+
+- **Phone → PC:** play in MelonX, close it so **AutoUploadMelonX** uploads the
+  save. The PC watcher checks every 15 seconds; the save appears in Ryujinx
+  without opening the app.
+- **PC → phone:** close Ryujinx after playing. The watcher pushes the PC save to
+  iCloud. **AutoSyncMelonX** puts it back on the phone the next time MelonX
+  opens.
+- **Unsure which side is right:** open SwitchSync, select the game, and use
+  **Get from iPhone** or **Send to iPhone**. Close Ryujinx first. The replaced
+  copy is backed up.
+
+## Settings
+
+`config.json` sits next to the program. An empty folder path means "find it
+automatically". The Settings page writes this file for you.
+
+```json
+{
+  "icloud_switchsave": "",
+  "ryujinx_data": "",
+  "ryujinx_process_names": ["Ryujinx.exe", "Ryujinx.Ava.exe"],
+  "open_delay_seconds": 8,
+  "close_delay_seconds": 5,
+  "poll_interval_seconds": 3,
+  "idle_check_seconds": 15,
+  "backup_history": 5,
+  "sync_title_ids": [],
+  "state_file": "state/sync_state.json",
+  "log_file": "logs/sync.log",
+  "backup_dir": "backups",
+  "stop_file": "state/stop.request",
+  "minimum_free_bytes": 209715200
+}
+```
+
+- `icloud_switchsave` — the folder that holds `save`. Auto-detected under
+  `%USERPROFILE%\iCloudDrive\switchsave`, `%USERPROFILE%\iCloud Drive\switchsave`,
+  or `iCloudDrive\switchsave` on any drive.
+- `ryujinx_data` — the Ryujinx user-data folder. Auto-detected under
+  `%APPDATA%\Ryujinx` or `%LOCALAPPDATA%\Ryujinx`, including portable installs.
+- `SWITCHSYNC_ICLOUD` / `SWITCHSYNC_RYUJINX` — environment variables that
+  override the two paths.
+- `ryujinx_process_names` — program names that mean "Ryujinx is open".
+- `open_delay_seconds` / `close_delay_seconds` — wait for Ryujinx to finish
+  writing before a check.
+- `poll_interval_seconds` — how often process state is polled.
+- `idle_check_seconds` — how often both sides are checked while Ryujinx is
+  closed.
+- `backup_history` — backups kept per game.
+- `sync_title_ids` — title ids to handle. Empty means every game.
+- `stop_file` — the file the window creates to ask the watcher to stop.
+- `minimum_free_bytes` — free space that must remain after a copy.
+
+## The iPhone shortcuts
+
+| Shortcut | When it runs | What it does |
+| --- | --- | --- |
+| [AutoSyncMelonX](https://www.icloud.com/shortcuts/c886abf067454190a38b3d2f8f49ef68) | MelonX opens | Copies the newest save from `switchsave` into MelonX before play. |
+| [AutoUploadMelonX](https://www.icloud.com/shortcuts/e7b05fccf32f4676a5d094bf49b20fb7) | MelonX closes | Copies the MelonX save into `switchsave` so the PC can pick it up. |
+
+The PC side works whether or not the shortcuts run automatically; they only
+decide how fresh the phone copy is around a session.
 
 ## Commands
 
-From this folder, with Python 3:
+Run these from the program folder, or use `SwitchSync.exe` instead of
+`python -m switchsync`.
 
 ```powershell
-python -m switchsync inspect
-python -m switchsync dry-run
+python -m switchsync gui            # open the window (the exe default)
+python -m switchsync watch          # run the hidden watcher in this console
+python -m switchsync inspect        # show folders and save pairing
+python -m switchsync dry-run        # show what a session would do, change nothing
+python -m switchsync dedupe         # list numbered copies that repeat a plain file
+python -m switchsync dedupe --apply # move those copies into backups
+python -m switchsync adopt --direction pull --title <title id>  # iCloud wins, now
+python -m switchsync adopt --direction push --title <title id>  # PC wins, now
+python -m switchsync stop           # ask the watcher to stop
+python -m switchsync install-startup
+python -m switchsync uninstall-startup
+python -m switchsync startup-status
 ```
 
-`inspect` and `dry-run` do not modify saves.
+`install_startup.ps1` and `uninstall_startup.ps1` in the program folder call the
+same commands. The sign-in task runs `SwitchSync.exe watch`.
 
-When you want one side to win for a game that has no baseline yet:
+## Files the app keeps
 
-```powershell
-python -m switchsync adopt --direction pull --title 0100e65002bb8000
-python -m switchsync adopt --direction push --title 0100e65002bb8000
-```
+- `logs\sync.log` — every check, copy, backup, and error.
+- `state\sync_state.json` — the last synchronized version of each save. Delete it
+  to start the baseline over; the next check rebuilds it without copying.
+- `state\stop.request` — a one-shot request the window writes to stop the
+  watcher. The watcher deletes it on exit.
+- `backups\` — replaced saves, renamed headers, and moved duplicates. Old
+  per-game backups are pruned to `backup_history`; header and duplicate
+  archives are kept.
 
-`pull` copies iCloud into the matching Ryujinx folder. `push` copies Ryujinx into the matching iCloud folder. The destination is backed up first, written through a temporary file, and checked with SHA-256. Adopt refuses to run while Ryujinx is open. You only need `adopt` to force a side that the newest-save rule would not pick.
-
-`sync_title_ids` in `config.json` limits which games are considered. An empty list means every save that exists on both sides.
-
-The watcher then does this by itself:
-
-- Ryujinx opens: pull the iCloud copy if it is the newest one.
-- Ryujinx is running: do not touch the saves.
-- Ryujinx closes: push the PC copy if it is the newest one.
-- Ryujinx is closed: check both sides every `idle_check_seconds` (15 by default), pull a newer iCloud save, and push a newer PC save.
-- A renamed header such as `ExtraData0(1)` is read anyway, and the plain name is put back. A header it replaced goes to `backups/renamed-headers`.
-- A save that only one side has is copied into a new folder on the other side. A new Ryujinx folder is a pull, so it is made at open; a new iCloud folder is a push, so it is made at close.
-- Both sides changed: the newest one wins, and the other is backed up.
-- iCloud file still downloading: leave both copies in place.
-
-Change detection uses SHA-256 of the save files. `ExtraData` is not part of that hash, because iCloud can rewrite header bytes without the save itself changing. File times only decide which copy wins when the contents differ; the hashes decide whether anything changed at all.
-
-The direction rule still holds. Ryujinx opening never pushes to iCloud, and Ryujinx closing never pulls from iCloud. If the newest save is on the side the event cannot copy from, nothing is copied; that newest save is taken at the next event that can. A tie in file times counts as iCloud being newer.
-
-## Automatic startup
-
-The synchronizer runs as a single program file, `SwitchSync.exe`. It is built from `run_sync.py` with PyInstaller:
+## Build from source
 
 ```powershell
 python -m pip install pyinstaller
-python -m PyInstaller --onefile --noconsole --name SwitchSync --distpath dist --workpath build --specpath build run_sync.py
-copy dist\SwitchSync.exe .
+python -m PyInstaller --onefile --windowed --name SwitchSync `
+    --icon assets\switchsync.ico --add-data "assets\switchsync.ico;." `
+    --distpath dist --workpath build --specpath build run_sync.py
 ```
 
-The exe reads `config.json` and writes `state\`, `logs\` and `backups\` from its own folder. Keep it beside those folders.
+`SwitchSync.exe` with no argument opens the window; `SwitchSync.exe watch` is
+the hidden watcher that the sign-in task runs.
 
-Startup is installed on this PC: a sign-in task named `SwitchSync` runs `SwitchSync.exe` with no window. To install it again or on another PC:
+To build all three installers on one machine you need 64-bit Python 3.12,
+32-bit Python 3.12 in `%LOCALAPPDATA%\Programs\Python\Python312-32`, and Inno
+Setup 6:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install_startup.ps1
+winget install JRSoftware.InnoSetup
+powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-Remove it with:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\uninstall_startup.ps1
-```
-
-Logs are written to `logs\sync.log`. Baselines are stored in `state\sync_state.json`. Backups of any save that was about to be replaced are stored in `backups\`. The five newest backups of each game are kept.
+The script writes `dist\x64`, `dist\x86`, and three installers in
+`installer\output`. The ARM64 installer uses the x64 payload under Windows 11
+emulation, as described above.
 
 ## Troubleshooting
 
-- **The wrong game was almost copied.** Pairing uses `ExtraData`, not the folder number. Run `inspect` and check the title id column before adopting.
-- **The wrong side won.** The newest save wins. If the newest file time is wrong, use `adopt --direction pull` or `push` to force the side you want, then check the copy in `backups\`.
-- **iCloud says files are not downloaded.** Pin `switchsave` in iCloud Drive so the files are on this PC, then run the sync again. An offline placeholder is never written over a local save.
-- **Ryujinx was already open when Windows started.** The watcher waits for the next time it closes and opens. It does not copy during a session it did not see start.
-- **Two synchronizers.** A second instance exits immediately so only one watcher is active.
-- **Not enough disk space.** A copy is refused unless at least 200 MB will remain after the backup. This disk was nearly full when the tool was set up.
+- **A game is missing.** Start it once in Ryujinx so its save folder exists, or
+  use the phone once so the iCloud export exists. Then click **Refresh**.
+- **"Could not find the iCloud switchsave folder".** Check the folder name in
+  Explorer, then choose it in **Settings → Browse**.
+- **"Could not find Ryujinx user data".** Run Ryujinx once, then choose the
+  folder that contains `bis\user\save` in Settings.
+- **A phone save is not on the PC yet.** Open iCloud Drive, right-click
+  `switchsave`, choose **Always keep on this device**, and wait for the download.
+  SwitchSync deliberately waits instead of copying a cloud placeholder.
+- **The wrong side won.** The newest copy wins. Restore from **Backups**, or use
+  **Get from iPhone / Send to iPhone** to force one side.
+- **Nothing happens while Ryujinx runs.** That is intentional; the game holds the
+  save files.
+- **Background sync stopped after a settings change.** Use **Restart background
+  sync** on the Settings page, or **Start sync** on the Dashboard.
+- **The window is already open.** Only one window runs at a time; the second copy
+  says so and exits.
+
+## Tests
+
+```powershell
+python -m pytest -q
+```

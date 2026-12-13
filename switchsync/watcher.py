@@ -45,12 +45,19 @@ def _clean_duplicates(config: Config, logger: Logger) -> None:
         logger.log(f"Duplicate cleanup: {moved} identical copy(ies) moved to the backups folder.")
 
 
+def _stop_requested(config: Config) -> bool:
+    return config.path(config.stop_file).is_file()
+
+
 def watch(config: Config, logger: Logger) -> None:
     if not acquire_single_instance():
         logger.log("Another synchronizer is already running. This instance is stopping.")
         return
 
+    stop_file = config.path(config.stop_file)
+    stop_file.unlink(missing_ok=True)
     logger.log("Synchronizer started.")
+    logger.log("Close SwitchSync from its window or create the stop file to stop it.")
     names = config.ryujinx_process_names
     was_running = ryujinx_is_running(names)
     if was_running:
@@ -65,6 +72,11 @@ def watch(config: Config, logger: Logger) -> None:
     next_idle = time.monotonic() + interval
 
     while True:
+        if _stop_requested(config):
+            stop_file.unlink(missing_ok=True)
+            logger.log("Stop requested. The synchronizer is stopping.")
+            logger.log("Synchronizer stopped.")
+            return
         running = ryujinx_is_running(names)
         if running and not was_running:
             logger.log("Ryujinx detected.")

@@ -10,7 +10,7 @@ from .config import DEFAULT_CONFIG_PATH, Config, load_config
 from .discover import DiscoveryError, resolve_environment
 from .duplicates import clean_duplicates
 from .engine import CLOSE, OPEN, Plan, execute_plan, inspect_pair
-from .inventory import load_game_names, pair_saves, scan_saves
+from .inventory import PairedSave, load_game_names, pair_saves, scan_saves
 from .logging_setup import Logger
 from .process import ryujinx_is_running
 from .state import load_state, save_state
@@ -91,6 +91,58 @@ def run_event(config: Config, logger: Logger, event: str, write: bool, force: st
     return 0
 
 
+def force_pair(
+    config: Config,
+    pair: PairedSave,
+    direction: str,
+    logger: Logger,
+) -> tuple[bool, str]:
+    """Copy one paired save in an explicit direction, with a backup.
+
+    The window uses this for the two buttons on a selected game. It keeps the
+    same safety rules as the command line ``adopt`` command.
+    """
+    if direction not in {"pull", "push"}:
+        return False, f"Unknown direction {direction}."
+    if not pair.paired:
+        return False, "This save is not present on both sides yet."
+    state = load_state(config.path(config.state_file))
+    event = OPEN if direction == "pull" else CLOSE
+    plan = inspect_pair(pair, state.saves.get(pair.identity.key), event)
+    if plan.action == "unavailable":
+        return False, plan.detail
+    plan.action = direction
+    plan.detail = (
+        f"Explicit {direction} requested for iCloud {pair.icloud.save_id} "
+        f"and Ryujinx {pair.ryujinx.save_id}."
+    )
+    before = state.saves.get(pair.identity.key)
+    execute_plan(
+        pair,
+        plan,
+        state,
+        config.path(config.backup_dir),
+        config.backup_history,
+        config.minimum_free_bytes,
+        logger,
+        write=True,
+    )
+    changed = state.saves.get(pair.identity.key) != before
+    if changed:
+        save_state(config.path(config.state_file), state)
+        return True, plan.detail + " The save was copied."
+    return True, plan.detail + " Both copies already matched; nothing was written."
+
+
+def sync_now(config: Config, logger: Logger) -> int:
+    """Pull a newer iCloud save, then push a newer PC save, immediately."""
+    logger.log("Manual sync requested from the window.")
+    run_event(config, logger, event=OPEN, write=True)
+    run_event(config, logger, event=CLOSE, write=True)
+    logger.log("Manual sync finished.")
+    return 0
+
+
 def _print_inventory(config: Config, logger: Logger) -> int:
     try:
         environment, pairs, problems = load_world(config)
@@ -124,7 +176,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Synchronize MelonX iCloud saves with Ryujinx, matching games by title id.",
     )
     parser.add_argument("--config", type=str, default=str(DEFAULT_CONFIG_PATH))
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
+    sub.add_parser("gui", help="Open the SwitchSync window.")
     sub.add_parser("inspect", help="Show which save folder belongs to which game.")
     sub.add_parser("dry-run", help="Show what an open and a close would do, without copying.")
     sub.add_parser("watch", help="Run in the background and sync when Ryujinx opens and closes.")
@@ -148,15 +201,49 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Title id to adopt. Repeat for several games. Omit to adopt every paired save.",
     )
+    sub.add_parser("stop", help="Ask the hidden background watcher to stop.")
+    sub.add_parser("install-startup", help="Start SwitchSync with Windows.")
+    sub.add_parser("uninstall-startup", help="Remove the SwitchSync sign-in task.")
+    sub.add_parser("startup-status", help="Show whether the sign-in task exists.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    supplied = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(supplied or ["gui"])
     config = load_config(__import__("pathlib").Path(args.config))
     logger = _logger(config)
 
+    if args.command == "gui":
+        from pathlib import Path
+
+        from .gui import run_gui
+
+        return run_gui(config, Path(args.config))
+    if args.command == "stop":
+        from .startup import stop_service
+
+        ok, message = stop_service(config)
+        logger.log(message)
+        return 0 if ok else 1
+    if args.command == "install-startup":
+        from .startup import install_task
+
+        ok, message = install_task()
+        logger.log(message)
+        return 0 if ok else 1
+    if args.command == "uninstall-startup":
+        from .startup import uninstall_task
+
+        ok, message = uninstall_task()
+        logger.log(message)
+        return 0 if ok else 1
+    if args.command == "startup-status":
+        from .startup import task_state
+
+        logger.log(f"Sign-in task: {task_state()}.")
+        return 0
     if args.command == "inspect":
         return _print_inventory(config, logger)
     if args.command == "dry-run":

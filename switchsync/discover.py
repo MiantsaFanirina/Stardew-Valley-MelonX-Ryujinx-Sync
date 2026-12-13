@@ -39,13 +39,28 @@ def _existing_dir(path: Path) -> Path | None:
 
 
 def discover_icloud_switchsave() -> Path:
+    """Find the MelonX export that iCloud Drive keeps on this PC.
+
+    iCloud puts the folder under the user profile on most PCs. It can also sit
+    on another drive when the user moved it, so every drive letter is tried.
+    """
     home = Path.home()
-    candidates = [
-        home / "iCloudDrive" / "switchsave",
-        home / "iCloud Drive" / "switchsave",
-        home / "iCloudDrive" / "iCloudDrive" / "switchsave",
-        Path(os.environ.get("USERPROFILE", "")) / "iCloudDrive" / "switchsave",
-    ]
+    profile = Path(os.environ.get("USERPROFILE", "")) if os.environ.get("USERPROFILE") else home
+    candidates: list[Path] = []
+    for base in (home, profile):
+        candidates.extend(
+            [
+                base / "iCloudDrive" / "switchsave",
+                base / "iCloud Drive" / "switchsave",
+                base / "iCloudDrive" / "iCloudDrive" / "switchsave",
+            ]
+        )
+    for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+        candidates.append(Path(f"{letter}:/iCloudDrive/switchsave"))
+        candidates.append(Path(f"{letter}:/iCloud Drive/switchsave"))
+    override = os.environ.get("SWITCHSYNC_ICLOUD", "").strip()
+    if override:
+        candidates.insert(0, Path(override))
     for candidate in candidates:
         found = _existing_dir(candidate)
         if found is not None:
@@ -57,14 +72,20 @@ def discover_icloud_switchsave() -> Path:
 
 
 def discover_ryujinx_data() -> Path:
+    """Find Ryujinx user data, including a portable install."""
     appdata = os.environ.get("APPDATA", "")
-    candidates = []
+    candidates: list[Path] = []
+    override = os.environ.get("SWITCHSYNC_RYUJINX", "").strip()
+    if override:
+        candidates.append(Path(override))
     if appdata:
         candidates.append(Path(appdata) / "Ryujinx")
+        candidates.append(Path(appdata) / "Ryujinx" / "portable")
     candidates.append(Path.home() / "AppData" / "Roaming" / "Ryujinx")
     local = os.environ.get("LOCALAPPDATA", "")
     if local:
         candidates.append(Path(local) / "Ryujinx")
+        candidates.append(Path(local) / "Ryujinx" / "portable")
     for candidate in candidates:
         found = _existing_dir(candidate)
         if found is not None and (found / "bis" / "user" / "save").is_dir():

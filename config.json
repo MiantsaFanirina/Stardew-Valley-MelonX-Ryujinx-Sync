@@ -1,6 +1,6 @@
 {
-  "icloud_switchsave": "C:\\Users\\miant\\iCloudDrive\\switchsave",
-  "ryujinx_data": "C:\\Users\\miant\\AppData\\Roaming\\Ryujinx",
+  "icloud_switchsave": "",
+  "ryujinx_data": "",
   "ryujinx_process_names": [
     "Ryujinx.exe",
     "Ryujinx.Ava.exe"
@@ -14,5 +14,6 @@
   "state_file": "state/sync_state.json",
   "log_file": "logs/sync.log",
   "backup_dir": "backups",
+  "stop_file": "state/stop.request",
   "minimum_free_bytes": 209715200
 }

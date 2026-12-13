@@ -8,6 +8,8 @@ from ctypes import wintypes
 TH32CS_SNAPPROCESS = 0x00000002
 ERROR_ALREADY_EXISTS = 183
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+SYNCHRONIZE = 0x00100000
+MUTEX_NAME = "Local\\SwitchSyncMutex"
 
 
 class PROCESSENTRY32W(ctypes.Structure):
@@ -61,7 +63,7 @@ def ryujinx_is_running(names: list[str]) -> bool:
     return bool(running_processes(names))
 
 
-def acquire_single_instance(name: str = "Local\\SwitchSyncMutex") -> bool:
+def acquire_single_instance(name: str = MUTEX_NAME) -> bool:
     """Return False when another synchronizer already holds the mutex.
 
     The handle is intentionally leaked for the life of the process so the
@@ -77,4 +79,20 @@ def acquire_single_instance(name: str = "Local\\SwitchSyncMutex") -> bool:
     if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
         kernel32.CloseHandle(handle)
         return False
+    return True
+
+
+def single_instance_exists(name: str = MUTEX_NAME) -> bool:
+    """Return True when the background watcher currently holds the mutex.
+
+    ``OpenMutexW`` only asks whether the named object exists, so this never
+    creates a second watcher and never interferes with the running one.
+    """
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.OpenMutexW.restype = wintypes.HANDLE
+    handle = kernel32.OpenMutexW(SYNCHRONIZE, False, name)
+    if not handle:
+        return False
+    kernel32.CloseHandle(handle)
     return True

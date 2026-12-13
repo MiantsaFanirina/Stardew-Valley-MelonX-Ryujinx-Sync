@@ -1,6 +1,24 @@
-# Remove the SwitchSync sign-in task. Save files are not touched.
+# Ask the watcher to stop, then remove the SwitchSync sign-in task.
+# Save files, logs, settings, and backups are not touched.
 
 $ErrorActionPreference = "Stop"
-Unregister-ScheduledTask -TaskName "SwitchSync" -Confirm:$false -ErrorAction SilentlyContinue
-Unregister-ScheduledTask -TaskName "StardewSync" -Confirm:$false -ErrorAction SilentlyContinue
-Write-Output "SwitchSync startup task removed."
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$exe = Join-Path $root "SwitchSync.exe"
+
+if (Test-Path -LiteralPath $exe) {
+    Start-Process -FilePath $exe -ArgumentList "stop" `
+        -Wait -WindowStyle Hidden | Out-Null
+    $process = Start-Process -FilePath $exe -ArgumentList "uninstall-startup" `
+        -Wait -PassThru -WindowStyle Hidden
+    exit $process.ExitCode
+}
+
+Push-Location $root
+try {
+    python -m switchsync stop | Out-Null
+    python -m switchsync uninstall-startup
+    exit $LASTEXITCODE
+}
+finally {
+    Pop-Location
+}
