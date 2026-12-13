@@ -116,7 +116,7 @@ def _status_look(state: str) -> tuple[str, str, str]:
 
 def _short_path(path: str, limit: int = 46) -> str:
     if not path:
-        return "—"
+        return "-"
     if len(path) <= limit:
         return path
     return "…" + path[-(limit - 1) :]
@@ -127,7 +127,7 @@ def _human_direction(direction: str) -> str:
         "icloud_to_ryujinx": "iCloud → PC",
         "ryujinx_to_icloud": "PC → iCloud",
         "none": "no copy needed",
-    }.get(direction, direction or "—")
+    }.get(direction, direction or "-")
 
 
 def _bind_hover(button: tk.Button, normal: str, hover: str) -> None:
@@ -497,7 +497,7 @@ class SwitchSyncApp:
     ) -> None:
         if self.busy_label is not None:
             if not quiet:
-                self._set_status(f"Please wait — {self.busy_label} is still running.")
+                self._set_status(f"Please wait - {self.busy_label} is still running.")
             return
         self.busy_label = label
         if not quiet:
@@ -709,7 +709,7 @@ class SwitchSyncApp:
         self.detail_meta.pack(anchor="w", pady=(4, 8))
         self.detail_pill = tk.Label(
             detail_inner,
-            text="—",
+            text="-",
             bg=SLATE_BG,
             fg=MUTED,
             font=(FONT, 9, "bold"),
@@ -818,7 +818,7 @@ class SwitchSyncApp:
         ).pack(anchor="w")
         value = tk.Label(
             inner,
-            text="—",
+            text="-",
             bg=CARD,
             fg=TEXT,
             font=(FONT, 15, "bold"),
@@ -852,7 +852,7 @@ class SwitchSyncApp:
         ).pack(side="left")
         label = tk.Label(
             row,
-            text="—",
+            text="-",
             bg=CARD,
             fg=TEXT,
             font=("Consolas", 8),
@@ -889,10 +889,10 @@ class SwitchSyncApp:
             self.detail_meta.configure(
                 text="Choose a row in the table to see the save pair."
             )
-            self.detail_pill.configure(text="—", bg=SLATE_BG, fg=MUTED)
+            self.detail_pill.configure(text="-", bg=SLATE_BG, fg=MUTED)
             self.detail_text.configure(text="")
-            self.detail_icloud.configure(text="—")
-            self.detail_pc.configure(text="—")
+            self.detail_icloud.configure(text="-")
+            self.detail_pc.configure(text="-")
             self.detail_sync.configure(text="")
             self._detail_buttons(False)
             return
@@ -1872,7 +1872,7 @@ class SwitchSyncApp:
             )
             self.card_icloud_sub.configure(text=_short_path(path, 30))
         self.card_games_value.configure(
-            text=str(len(snapshot.games)) if not snapshot.error else "—",
+            text=str(len(snapshot.games)) if not snapshot.error else "-",
             fg=TEXT,
         )
         if snapshot.error:
@@ -1984,8 +1984,8 @@ class SwitchSyncApp:
                 iid=status.identity_key,
                 values=(
                     status.game_name,
-                    status.icloud_id or "—",
-                    status.ryujinx_id or "—",
+                    status.icloud_id or "-",
+                    status.ryujinx_id or "-",
                     f"{symbol}  {status.state}",
                     local_time(status.last_sync_utc) if status.last_sync_utc else "Never",
                 ),
@@ -2056,7 +2056,7 @@ class SwitchSyncApp:
 
     def check_now(self) -> None:
         if self.busy_label is not None:
-            self._set_status(f"Please wait — {self.busy_label} is running.")
+            self._set_status(f"Please wait - {self.busy_label} is running.")
             return
 
         def work() -> list[str]:
@@ -2265,9 +2265,9 @@ class SwitchSyncApp:
             choice = messagebox.askyesnocancel(
                 "Close SwitchSync?",
                 "Background sync is still running.\n\n"
-                "Yes — close this window and keep syncing.\n"
-                "No — stop background sync, then close.\n"
-                "Cancel — keep the window open.",
+                "Yes - close this window and keep syncing.\n"
+                "No - stop background sync, then close.\n"
+                "Cancel - keep the window open.",
             )
             if choice is None:
                 return

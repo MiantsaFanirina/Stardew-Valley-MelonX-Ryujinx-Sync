@@ -274,7 +274,7 @@ def list_backups(config: Config, limit: int = 300) -> list[BackupEntry]:
         if child.name == "renamed-headers":
             entries.append(
                 BackupEntry(
-                    when="—",
+                    when="-",
                     label="Renamed save headers",
                     path=str(child),
                     kind="Headers",
@@ -300,7 +300,7 @@ def list_backups(config: Config, limit: int = 300) -> list[BackupEntry]:
                     "%Y-%m-%d %H:%M"
                 )
             except OSError:
-                when = "—"
+                when = "-"
         entries.append(
             BackupEntry(when=when, label=label, path=str(child), kind=kind)
         )
