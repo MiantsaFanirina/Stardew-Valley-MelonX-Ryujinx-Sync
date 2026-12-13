@@ -1,5 +1,9 @@
 # SwitchSync
 
+> **SwitchSync is free and open source, and it is open to any contributor.**
+> If it helped you, [buy me a coffee](https://buymeacoffee.com/miantsafanirina)
+> to help keep it going.
+
 SwitchSync keeps one Nintendo Switch save the same on two devices: **MelonX on
 the iPhone** and **Ryujinx on the Windows PC**. It moves saves through the
 `switchsave` folder in iCloud Drive, backed by SHA-256 checks and automatic
@@ -302,10 +306,3 @@ emulation, as described above.
 ```powershell
 python -m pytest -q
 ```
-
-## Support SwitchSync
-
-SwitchSync is free and open source, and it is open to any contributor. If it
-helped you, buying me a coffee would help keep it going:
-
-https://buymeacoffee.com/miantsafanirina
