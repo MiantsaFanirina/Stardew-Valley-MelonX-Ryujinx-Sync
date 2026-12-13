@@ -38,13 +38,13 @@ the game title inside the save and matches the two copies automatically.
 ```mermaid
 flowchart LR
     phone["MelonX on iPhone"]
-    cloud["iCloud Drive\nswitchsave"]
+    cloud["iCloud Drive<br/>switchsave"]
     pc["Ryujinx on Windows"]
 
-    phone -->|"AutoUploadMelonX\nwhen MelonX closes"| cloud
-    cloud -->|"SwitchSync\nwithin 15 seconds"| pc
-    pc -->|"SwitchSync\nwhen Ryujinx closes"| cloud
-    cloud -->|"AutoSyncMelonX\nwhen MelonX opens"| phone
+    phone -->|"AutoUploadMelonX<br/>when MelonX closes"| cloud
+    cloud -->|"SwitchSync<br/>within 15 seconds"| pc
+    pc -->|"SwitchSync<br/>when Ryujinx closes"| cloud
+    cloud -->|"AutoSyncMelonX<br/>when MelonX opens"| phone
 ```
 
 ## Before you begin
