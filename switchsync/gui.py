@@ -68,29 +68,35 @@ from .status import (
 )
 
 FONT = "Segoe UI"
-BG = "#f1f5f9"
+BG = "#f3f4f6"
 CARD = "#ffffff"
-BORDER = "#e2e8f0"
-TEXT = "#0b1220"
-MUTED = "#475569"
-FAINT = "#94a3b8"
-ACCENT = "#4f46e5"
-ACCENT_DARK = "#3730a3"
+BORDER = "#e5e7eb"
+TEXT = "#111827"
+MUTED = "#6b7280"
+FAINT = "#9ca3af"
+ACCENT = "#6366f1"
+ACCENT_DARK = "#4f46e5"
 ACCENT_SOFT = "#eef2ff"
-SIDEBAR = "#0b1220"
-SIDEBAR_HOVER = "#1e293b"
-SIDEBAR_TEXT = "#cbd5e1"
-SIDEBAR_ACTIVE = "#4338ca"
-GREEN = "#047857"
+SIDEBAR = "#111827"
+SIDEBAR_HOVER = "#1f2937"
+SIDEBAR_TEXT = "#d1d5db"
+SIDEBAR_ACTIVE = "#3730a3"
+SIDEBAR_ACCENT = "#818cf8"
+GREEN = "#059669"
 GREEN_BG = "#d1fae5"
-AMBER = "#b45309"
+AMBER = "#d97706"
 AMBER_BG = "#fef3c7"
-RED = "#b91c1c"
+RED = "#dc2626"
 RED_BG = "#fee2e2"
-BLUE = "#1d4ed8"
+BLUE = "#2563eb"
 BLUE_BG = "#dbeafe"
-SLATE_BG = "#e2e8f0"
-RADIUS = 10
+SLATE_BG = "#e5e7eb"
+RADIUS = 12
+SPACE_XS = 4
+SPACE_SM = 8
+SPACE_MD = 16
+SPACE_LG = 24
+SPACE_XL = 32
 
 SHORTCUT_LINKS = (
     (
@@ -177,13 +183,13 @@ def make_button(
         disabledforeground=FAINT,
         relief="flat",
         bd=0,
-        padx=14,
-        pady=7,
+        padx=16,
+        pady=8,
         cursor="hand2",
         font=(FONT, 9, "bold"),
-        highlightthickness=1 if kind == "secondary" else 0,
+        highlightthickness=1,
         highlightbackground=BORDER,
-        highlightcolor=BORDER,
+        highlightcolor=ACCENT,
         takefocus=True,
     )
     _bind_hover(button, normal_bg, hover_bg)
@@ -202,6 +208,7 @@ def make_entry(parent: tk.Misc, variable: tk.StringVar) -> tk.Entry:
         highlightbackground=BORDER,
         highlightcolor=ACCENT,
         font=(FONT, 10),
+        bd=0,
     )
 
 
@@ -420,9 +427,21 @@ class SwitchSyncApp:
             ("settings", "Settings", "⚙"),
             ("help", "Setup & help", "?"),
         )
+        self.nav_indicators: dict[str, tk.Label] = {}
         for key, label, icon in items:
+            row = tk.Frame(self.sidebar, bg=SIDEBAR)
+            row.pack(fill="x", padx=8, pady=1)
+            indicator = tk.Label(
+                row,
+                text="",
+                bg=SIDEBAR,
+                width=3,
+                anchor="w",
+            )
+            indicator.pack(side="left", fill="y")
+            self.nav_indicators[key] = indicator
             button = tk.Button(
-                self.sidebar,
+                row,
                 text=f"  {icon}   {label}",
                 anchor="w",
                 bg=SIDEBAR,
@@ -431,13 +450,13 @@ class SwitchSyncApp:
                 activeforeground="white",
                 relief="flat",
                 bd=0,
-                padx=20,
-                pady=10,
+                padx=16,
+                pady=9,
                 cursor="hand2",
                 font=(FONT, 10),
                 command=lambda name=key: self.show_page(name),
             )
-            button.pack(fill="x", padx=10, pady=2)
+            button.pack(side="left", fill="both", expand=True)
             button.bind(
                 "<Enter>",
                 lambda _event, item=button: item.configure(
@@ -490,9 +509,13 @@ class SwitchSyncApp:
             else:
                 page.pack_forget()
         for key, button in self.nav_buttons.items():
+            active = key == name
             button.configure(
-                bg=SIDEBAR_ACTIVE if key == name else SIDEBAR,
-                fg="white" if key == name else SIDEBAR_TEXT,
+                bg=SIDEBAR_ACTIVE if active else SIDEBAR,
+                fg="white" if active else SIDEBAR_TEXT,
+            )
+            self.nav_indicators[key].configure(
+                bg=SIDEBAR_ACCENT if active else SIDEBAR
             )
         if name == "backups":
             self.refresh_backups()
@@ -519,6 +542,10 @@ class SwitchSyncApp:
                 self._set_status(f"Please wait - {self.busy_label} is still running.")
             return
         self.busy_label = label
+        try:
+            self.root.configure(cursor="watch")
+        except Exception:
+            pass
         if not quiet:
             self._set_status(label + "…")
 
@@ -537,6 +564,10 @@ class SwitchSyncApp:
             while True:
                 label, result, error, on_done = self.results.get_nowait()
                 self.busy_label = None
+                try:
+                    self.root.configure(cursor="")
+                except Exception:
+                    pass
                 if error is not None:
                     self._set_status(f"{label} failed: {error}")
                     messagebox.showerror("SwitchSync", f"{label} failed.\n\n{error}")
@@ -544,10 +575,11 @@ class SwitchSyncApp:
                     try:
                         on_done(result)
                     except Exception as exc:
-                        self._set_status(f"{label} finished with an error: {exc}")
+                        self._set_status(f"{label} failed: {exc}")
                         messagebox.showerror("SwitchSync", f"{label} failed.\n\n{exc}")
                 else:
                     self._set_status(f"{label} finished.")
+                    self._toast(f"{label} finished.")
         except queue.Empty:
             pass
         self.results_after = self.root.after(100, self._drain_results)
@@ -2288,6 +2320,32 @@ class SwitchSyncApp:
             os.startfile(str(path))  # type: ignore[attr-defined]
         except OSError as exc:
             messagebox.showwarning("SwitchSync", f"Could not open {path}.\n\n{exc}")
+
+    # ------------------------------------------------------------- toasts
+
+    def _toast(self, message: str, duration: int = 2200) -> None:
+        try:
+            toast = tk.Toplevel(self.root)
+            toast.overrideredirect(True)
+            toast.attributes("-topmost", True)
+            frame = tk.Frame(toast, bg=TEXT, bd=0, highlightthickness=0)
+            frame.pack(fill="both", expand=True)
+            tk.Label(
+                frame,
+                text=message,
+                bg=TEXT,
+                fg="white",
+                font=(FONT, 9),
+                padx=16,
+                pady=10,
+            ).pack()
+            toast.update_idletasks()
+            x = self.root.winfo_x() + self.root.winfo_width() - toast.winfo_width() - 24
+            y = self.root.winfo_y() + self.root.winfo_height() - toast.winfo_height() - 24
+            toast.geometry(f"+{x}+{y}")
+            toast.after(duration, toast.destroy)
+        except Exception:
+            pass
 
     # --------------------------------------------------------------- tray
 
