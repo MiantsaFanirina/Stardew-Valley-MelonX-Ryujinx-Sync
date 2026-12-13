@@ -68,19 +68,19 @@ from .status import (
 )
 
 FONT = "Segoe UI"
-BG = "#f4f6fb"
+BG = "#f1f5f9"
 CARD = "#ffffff"
 BORDER = "#e2e8f0"
-TEXT = "#0f172a"
-MUTED = "#64748b"
+TEXT = "#0b1220"
+MUTED = "#475569"
 FAINT = "#94a3b8"
 ACCENT = "#4f46e5"
-ACCENT_DARK = "#4338ca"
+ACCENT_DARK = "#3730a3"
 ACCENT_SOFT = "#eef2ff"
-SIDEBAR = "#0f172a"
+SIDEBAR = "#0b1220"
 SIDEBAR_HOVER = "#1e293b"
 SIDEBAR_TEXT = "#cbd5e1"
-SIDEBAR_ACTIVE = "#312e81"
+SIDEBAR_ACTIVE = "#4338ca"
 GREEN = "#047857"
 GREEN_BG = "#d1fae5"
 AMBER = "#b45309"
@@ -90,6 +90,7 @@ RED_BG = "#fee2e2"
 BLUE = "#1d4ed8"
 BLUE_BG = "#dbeafe"
 SLATE_BG = "#e2e8f0"
+RADIUS = 10
 
 SHORTCUT_LINKS = (
     (
@@ -297,9 +298,15 @@ class SwitchSyncApp:
 
     def _configure_window(self) -> None:
         self.root.title(f"SwitchSync {__version__}")
-        self.root.geometry("1160x780")
-        self.root.minsize(980, 660)
+        self.root.geometry("1180x800")
+        self.root.minsize(1000, 680)
         self.root.configure(bg=BG)
+        self.root.update_idletasks()
+        width = self.root.winfo_width()
+        height = self.root.winfo_height()
+        x = (self.root.winfo_screenwidth() // 2) - (width // 2)
+        y = (self.root.winfo_screenheight() // 2) - (height // 2)
+        self.root.geometry(f"{width}x{height}+{x}+{y}")
         candidates = [
             Path(getattr(sys, "_MEIPASS", "")) / "switchsync.ico",
             Path(__file__).resolve().parent.parent / "assets" / "switchsync.ico",
