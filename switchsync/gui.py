@@ -2413,8 +2413,19 @@ class SwitchSyncApp:
                 self._saved_geometry = self.root.geometry()
             except Exception:
                 pass
+            notified = False
+            if self.tray_icon is not None:
+                try:
+                    self.tray_icon.notify(
+                        "SwitchSync is still running in the background.",
+                        "SwitchSync",
+                    )
+                    notified = True
+                except Exception:
+                    pass
+            if not notified:
+                self._toast("SwitchSync is still running in the background.")
             self.root.withdraw()
-            self._toast("SwitchSync is still running in the background.")
         except Exception:
             pass
 
@@ -2448,20 +2459,24 @@ class SwitchSyncApp:
             self._hide_window()
             return
         running = single_instance_exists()
+        choice = messagebox.askyesnocancel(
+            "Close SwitchSync?",
+            "The system tray is not available, so the window cannot hide there.\n\n"
+            "Yes - minimize this window and keep SwitchSync running.\n"
+            "No - "
+            + ("stop background sync, then close.\n" if running else "close SwitchSync.\n")
+            + "Cancel - keep the window open.",
+        )
+        if choice is None:
+            return
+        if choice:
+            self._set_status("SwitchSync is minimized and still running.")
+            self.root.iconify()
+            return
         if running:
-            choice = messagebox.askyesnocancel(
-                "Close SwitchSync?",
-                "Background sync is still running.\n\n"
-                "Yes - close this window and keep syncing.\n"
-                "No - stop background sync, then close.\n"
-                "Cancel - keep the window open.",
-            )
-            if choice is None:
-                return
-            if not choice:
-                self._set_status("Stopping background sync…")
-                self.root.update_idletasks()
-                stop_service(self.config)
+            self._set_status("Stopping background sync…")
+            self.root.update_idletasks()
+            stop_service(self.config)
         self.closing = True
         try:
             self.root.after_cancel(self.results_after)

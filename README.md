@@ -207,8 +207,10 @@ You should see:
 - Your games listed on the Dashboard.
 - A recent message in **Activity log**.
 
-You can close the window now. Syncing continues in the background. If the window
-asks what to do when it closes, choose **Yes** to close it and keep syncing.
+You can close the window now. The close (X) button hides the window to the
+system tray, and syncing continues in the background. To open the window
+again, click the SwitchSync icon in the tray. To stop the app completely,
+right-click that icon and choose **Exit**.
 
 ## Daily use
 
@@ -376,8 +378,9 @@ Yes. Open the Shortcuts app and tap AutoSyncMelonX before playing, or
 AutoUploadMelonX after playing.
 
 **Can I close the window during a sync?**
-The window is safe to close. Background sync continues. If you choose to stop
-sync when closing, use **Start sync** to start it again later.
+The window is safe to close. The close (X) button hides it to the system tray,
+and background sync continues. Click the tray icon to open it again, or choose
+**Exit** in the tray menu to stop the app.
 
 ## For advanced users
 
