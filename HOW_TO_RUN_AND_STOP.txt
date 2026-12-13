@@ -20,24 +20,36 @@ It has two parts:
   SwitchSync.exe          The window you open from the Start menu.
   SwitchSync.exe watch    The hidden watcher the sign-in task runs.
 
-The window controls the watcher. Closing the window does not stop syncing
-unless you choose to stop it in the close prompt. Use the Stop button or
-turn off background sync when you want it to stop.
+The window controls the watcher. The close button (X) hides the window to
+the system tray and syncing keeps running. Only Exit in the tray menu, or
+the Exit button at the bottom of the sidebar, stops the app. Use the Stop
+button, or turn off background sync, when you want syncing to stop.
 
 What the window shows
 ---------------------
 Dashboard
   Four cards: background sync, whether Ryujinx is open, the iCloud
   connection, and the number of games found.
-  One row per game with the iCloud folder id, the Ryujinx folder id, the
-  current state (In sync, iCloud newer, PC newer, Only iCloud, Only PC,
-  Waiting for iCloud, Both changed), and the last sync time.
-  Select a row to see the save paths, file differences, and last direction.
+  One cover card per game, with the artwork from SteamGridDB, the current
+  state (In sync, Ready, iCloud newer, PC newer, Only iCloud, Only PC,
+  Waiting for iCloud, Both changed), and which side holds the save.
+  Select a card to see both save paths, the file differences, and the last
+  direction. Double-click a card to open its folder.
+
+  Filters above the covers:
+    All            Every game SwitchSync found.
+    Both emulators Games that exist on the phone and on the PC.
+    One side only  Games on one device only; the other folder can be made.
+    Synced         Games whose two copies already match.
+    Not synced     Games with a newer side, or a copy still to do.
+  Search finds one game by name or title id.
 
   Start sync       Start the hidden watcher.
   Stop             Stop the hidden watcher.
   Check now        Read both sides. It copies nothing.
   Sync now         Copy both ways now, newest wins, old copies backed up.
+  Rescan games     Read both save folders again, file by file, and repair
+                   a header that iCloud renamed.
   Get from iPhone  Copy the selected game from iCloud to Ryujinx.
   Send to iPhone   Copy the selected game from Ryujinx to iCloud.
   Refresh          Rescan both folders.
@@ -52,8 +64,9 @@ Activity log
 
 Settings
   Folder paths with Browse buttons. Empty means auto-detect.
-  Auto-detect both, open either folder, delays, poll and idle intervals,
-  backups kept, minimum free space, Ryujinx process names, title filters.
+  Auto-detect both, open either folder, game artwork (SteamGridDB API key),
+  delays, poll and idle intervals, backups kept, minimum free space,
+  Ryujinx process names, title filters.
   Run background sync              same as Start/Stop.
   Start SwitchSync when I sign in  installs or removes the Windows task.
   Save settings, Reload fields, Restart background sync.
@@ -95,6 +108,7 @@ The installer uses:
   Settings:  %LOCALAPPDATA%\Programs\SwitchSync\config.json
   Log:       %LOCALAPPDATA%\Programs\SwitchSync\logs\sync.log
   State:     %LOCALAPPDATA%\Programs\SwitchSync\state\sync_state.json
+  Artwork:   %LOCALAPPDATA%\Programs\SwitchSync\state\artwork
   Stop file: %LOCALAPPDATA%\Programs\SwitchSync\state\stop.request
   Backups:   %LOCALAPPDATA%\Programs\SwitchSync\backups
 
@@ -179,10 +193,13 @@ If something looks wrong
 ------------------------
 1. Click Check now. It copies nothing and reports what it sees.
 2. Read the Activity log page, or the end of logs\sync.log.
-3. If Ryujinx is open, close it; nothing is copied while it runs.
-4. Restore from Backups, or use Get from iPhone / Send to iPhone to force
+3. If a game that is on both devices is missing, click Rescan games. Saves
+   pair by title id, so a different user id or save type does not stop a
+   pair, and a renamed header is repaired.
+4. If Ryujinx is open, close it; nothing is copied while it runs.
+5. Restore from Backups, or use Get from iPhone / Send to iPhone to force
    the side you want.
-5. For a folder problem, open Settings and fix the path with Browse.
+6. For a folder problem, open Settings and fix the path with Browse.
    Use Restart background sync after saving.
 
 
