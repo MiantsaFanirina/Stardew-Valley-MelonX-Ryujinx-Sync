@@ -15,5 +15,6 @@
   "log_file": "logs/sync.log",
   "backup_dir": "backups",
   "stop_file": "state/stop.request",
-  "minimum_free_bytes": 209715200
+  "minimum_free_bytes": 209715200,
+  "steamgriddb_api_key": ""
 }

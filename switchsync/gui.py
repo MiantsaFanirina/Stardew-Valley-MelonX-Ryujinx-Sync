@@ -28,17 +28,22 @@ from tkinter import filedialog, messagebox, ttk
 
 try:
     import pystray
-    from PIL import Image
+    from PIL import Image, ImageOps
+    from PIL import ImageTk
 
     _TRAY_AVAILABLE = True
 except Exception:  # pragma: no cover - tray is optional
     pystray = None  # type: ignore[assignment]
     Image = None  # type: ignore[assignment]
+    ImageOps = None  # type: ignore[assignment]
+    ImageTk = None  # type: ignore[assignment]
     _TRAY_AVAILABLE = False
 
 from . import __version__
+from .artwork import API_KEY_URL, cached_cover, fetch_covers
 from .cli import force_pair, run_event, sync_now
 from .config import Config, save_config
+from .gamecards import COVER_HEIGHT, COVER_WIDTH, GameCardGrid, SYNCED_STATES, state_label
 from .discover import DiscoveryError, discover_icloud_switchsave, discover_ryujinx_data
 from .engine import CLOSE, OPEN
 from .logging_setup import Logger
@@ -73,47 +78,9 @@ from .status import (
 # One palette for every screen. Content area bright, sidebar dim on purpose:
 # navigation supports the work, it does not compete with it (Linear).
 
-FONT = "Segoe UI"  # Fluent system font; Segoe UI Variable falls back to it.
-MONO = "Consolas"
-
-BG = "#f6f7f9"  # page background
-CARD = "#ffffff"  # cards, inputs, table surface
-BORDER = "#e3e6ea"  # 1 px card and input borders
-TEXT = "#16181d"  # primary text
-MUTED = "#68707c"  # secondary text
-FAINT = "#9aa3af"  # hints, disabled text
-
-ACCENT = "#5e6ad2"  # the one primary action colour
-ACCENT_DARK = "#4c58b6"  # primary hover / selected text
-ACCENT_SOFT = "#eef0fc"  # selected row, soft badges
-
-SIDEBAR = "#14161a"  # dim on purpose, see note above
-SIDEBAR_HOVER = "#1e2126"
-SIDEBAR_ACTIVE = "#23262e"
-SIDEBAR_TEXT = "#a7adb8"
-SIDEBAR_FAINT = "#5f6672"
-SIDEBAR_ACCENT = "#8b95e8"  # active-page bar
-
-GREEN = "#12805c"
-GREEN_BG = "#e5f4ee"
-AMBER = "#b25e09"
-AMBER_BG = "#fdf0dd"
-RED = "#c5342b"
-RED_BG = "#fdecea"
-BLUE = "#2b6cb0"
-BLUE_BG = "#e8f0fe"
-SLATE_BG = "#eceff3"
-
-TERMINAL_BG = "#0d1117"
-TERMINAL_FG = "#d6deeb"
-
-# Fluent spacing scale. Every padding in this file comes from here.
-SPACE_XS = 4
-SPACE_SM = 8
-SPACE_MD = 12
-SPACE_LG = 16
-SPACE_XL = 24
-SPACE_XXL = 32
+# One dark palette for the whole app. The tokens and the spacing scale live
+# in theme.py, so this window and the cover grid can never drift apart.
+from .theme import *  # noqa: F401,F403
 
 SHORTCUT_LINKS = (
     (
@@ -192,12 +159,14 @@ def make_button(
 ) -> tk.Button:
     """One button style everywhere: primary, secondary, ghost, danger, rail."""
     palette = {
-        "primary": (ACCENT, "#ffffff", ACCENT_DARK, "#ffffff", ACCENT),
-        "secondary": (CARD, TEXT, "#eef0f3", TEXT, BORDER),
-        "ghost": (BG, MUTED, "#e9ebef", TEXT, BG),
+        "primary": (ACCENT, "#ffffff", ACCENT_DARK, "#0b0d10", ACCENT),
+        "secondary": (CARD_ALT, TEXT, "#242a34", TEXT, BORDER),
+        "ghost": (BG, MUTED, CARD_ALT, TEXT, BG),
         "danger": (CARD, RED, RED_BG, RED, BORDER),
-        "rail": (SIDEBAR_HOVER, SIDEBAR_TEXT, "#262b33", "#ffffff", SIDEBAR_HOVER),
+        "rail": (SIDEBAR_HOVER, SIDEBAR_TEXT, "#232833", "#ffffff", SIDEBAR_HOVER),
         "rail-exit": (SIDEBAR_HOVER, "#f0b4ae", "#3a2624", "#ffffff", SIDEBAR_HOVER),
+        "chip": (CARD, MUTED, CARD_ALT, TEXT, CARD),
+        "chip-on": (ACCENT_SOFT, ACCENT_DARK, "#2b3358", ACCENT_DARK, ACCENT_SOFT),
     }
     normal_bg, fg, hover_bg, hover_fg, ring = palette.get(kind, palette["secondary"])
     button = tk.Button(
@@ -229,9 +198,13 @@ def make_entry(parent: tk.Misc, variable: tk.StringVar) -> tk.Entry:
     return tk.Entry(
         parent,
         textvariable=variable,
-        bg=CARD,
+        bg=CARD_ALT,
         fg=TEXT,
         insertbackground=TEXT,
+        selectbackground=ACCENT_SOFT,
+        selectforeground=TEXT,
+        disabledbackground=CARD,
+        disabledforeground=FAINT,
         relief="flat",
         highlightthickness=1,
         highlightbackground=BORDER,
@@ -349,6 +322,10 @@ class SwitchSyncApp:
         self.nav_buttons: dict[str, tk.Button] = {}
         self.nav_indicators: dict[str, tk.Label] = {}
         self.backup_rows: list[str] = []
+        self.games_filter = "all"
+        self._covers: dict[str, object] = {}
+        self._art_queue: queue.Queue = queue.Queue()
+        self._artwork_running = False
         self.tray_icon = None
         self._saved_geometry: str | None = None
         self._tray_notice_shown = False
@@ -415,7 +392,7 @@ class SwitchSyncApp:
         )
         style.configure(
             "Treeview.Heading",
-            background="#f2f4f7",
+            background=CARD_ALT,
             foreground=MUTED,
             relief="flat",
             borderwidth=0,
@@ -427,10 +404,22 @@ class SwitchSyncApp:
             background=[("selected", ACCENT_SOFT)],
             foreground=[("selected", ACCENT_DARK)],
         )
-        style.map("Treeview.Heading", background=[("active", "#e9ebef")])
-        style.configure("TScrollbar", background="#d4d9e0", troughcolor=BG, borderwidth=0)
+        style.map("Treeview.Heading", background=[("active", "#242a34")])
+        style.configure(
+            "TScrollbar",
+            background=BORDER,
+            troughcolor=CARD,
+            bordercolor=CARD,
+            arrowcolor=MUTED,
+            borderwidth=0,
+        )
+        style.map("TScrollbar", background=[("active", FAINT)])
         style.configure("TCheckbutton", background=CARD, foreground=TEXT, font=(FONT, 10))
-        style.map("TCheckbutton", background=[("active", CARD)])
+        style.map(
+            "TCheckbutton",
+            background=[("active", CARD)],
+            foreground=[("disabled", FAINT)],
+        )
         style.configure(
             "Busy.Horizontal.TProgressbar",
             troughcolor=BG,
@@ -728,8 +717,11 @@ class SwitchSyncApp:
         self.btn_check.pack(side="left", padx=(SPACE_SM, 0))
         self.btn_sync = make_button(actions, "Sync now", self.sync_now, "primary")
         self.btn_sync.pack(side="left", padx=(SPACE_SM, 0))
-        make_button(actions, "Refresh", lambda: self.refresh_games(), "ghost").pack(
+        make_button(actions, "Rescan games", self.rescan_games, "secondary").pack(
             side="right"
+        )
+        make_button(actions, "Refresh", lambda: self.refresh_games(), "ghost").pack(
+            side="right", padx=(0, SPACE_SM)
         )
 
         main = tk.Frame(page, bg=BG)
@@ -748,54 +740,54 @@ class SwitchSyncApp:
 
         filter_row = tk.Frame(table_inner, bg=CARD)
         filter_row.pack(fill="x", padx=SPACE_LG, pady=(0, SPACE_SM))
-        _label(filter_row, "Filter", size=9, color=MUTED, bg=CARD).pack(side="left")
+        chips = tk.Frame(filter_row, bg=CARD)
+        chips.pack(side="left")
+        self.filter_buttons: dict[str, tk.Button] = {}
+        for key, label in (
+            ("all", "All"),
+            ("both", "Both emulators"),
+            ("one", "One side only"),
+            ("synced", "Synced"),
+            ("unsynced", "Not synced"),
+        ):
+            chip = make_button(
+                chips,
+                label,
+                lambda name=key: self._set_games_filter(name),
+                "chip",
+            )
+            chip.configure(padx=SPACE_MD, pady=4, font=(FONT, 8, "bold"))
+            chip.pack(side="left", padx=(0, SPACE_XS))
+            self.filter_buttons[key] = chip
+
+        _label(filter_row, "Search", size=8, color=FAINT, bg=CARD).pack(
+            side="right", padx=(SPACE_SM, SPACE_SM)
+        )
         self.var_games_filter = tk.StringVar()
         self.var_games_filter.trace_add("write", lambda *_a: self._apply_games_filter())
-        make_entry(filter_row, self.var_games_filter).pack(
-            side="left", fill="x", expand=True, padx=(SPACE_SM, 0)
-        )
-        self.games_filter_hint = _label(
-            filter_row, "", size=8, color=FAINT, bg=CARD
-        )
+        search = make_entry(filter_row, self.var_games_filter)
+        search.configure(width=16)
+        search.pack(side="right", ipady=4)
+        self.games_filter_hint = _label(filter_row, "", size=8, color=FAINT, bg=CARD)
         self.games_filter_hint.pack(side="right", padx=(SPACE_SM, 0))
 
-        columns = ("game", "icloud", "pc", "state", "last")
-        self.tree = ttk.Treeview(
-            table_inner, columns=columns, show="headings", selectmode="browse"
+        self.games_grid = GameCardGrid(
+            table_inner,
+            self._select_game,
+            self._cover_for,
+            self._open_game_folder,
         )
-        headings = {
-            "game": "Game",
-            "icloud": "iCloud",
-            "pc": "Ryujinx",
-            "state": "Status",
-            "last": "Last sync",
-        }
-        widths = {"game": 230, "icloud": 96, "pc": 96, "state": 132, "last": 122}
-        for column in columns:
-            self.tree.heading(column, text=headings[column], anchor="w")
-            self.tree.column(
-                column,
-                width=widths[column],
-                minwidth=72,
-                stretch=column == "game",
-                anchor="w",
-            )
-        self.tree.tag_configure("odd", background=CARD)
-        self.tree.tag_configure("even", background="#fbfcfe")
-        tree_scroll = ttk.Scrollbar(table_inner, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=tree_scroll.set)
-        self.tree.pack(side="left", fill="both", expand=True, padx=(SPACE_MD, 0), pady=(0, SPACE_MD))
-        tree_scroll.pack(side="right", fill="y", padx=(0, SPACE_SM), pady=(0, SPACE_MD))
-        self.tree.bind("<<TreeviewSelect>>", self._on_game_select)
+        self.games_grid.pack(fill="both", expand=True, padx=SPACE_XS, pady=(0, SPACE_SM))
         self.games_empty = _label(
             table_inner,
-            "No games found yet. Open a game in Ryujinx or sync from the phone, then click Refresh.",
+            "No games found yet. Open a game in Ryujinx or on the phone, then click Rescan games.",
             size=9,
             color=FAINT,
             bg=CARD,
             justify="center",
             wraplength=360,
         )
+        self._style_filter_buttons()
 
         detail_card, detail_inner = card(main, padding=SPACE_LG + 2)
         detail_card.grid(row=0, column=1, sticky="nsew")
@@ -905,32 +897,70 @@ class SwitchSyncApp:
         for button in (self.btn_pull, self.btn_push, self.btn_open_icloud, self.btn_open_pc):
             button.configure(state=state)
 
-    def _on_game_select(self, _event: object | None = None) -> None:
-        selected = self.tree.selection()
-        if not selected:
-            self.selected_key = ""
-            self._update_detail_from_selection()
-            return
-        self.selected_key = selected[0]
+    def _select_game(self, key: str) -> None:
+        self.selected_key = key
+        if hasattr(self, "games_grid"):
+            self.games_grid.highlight(key)
         self._update_detail_from_selection()
 
+    def _open_game_folder(self, key: str) -> None:
+        status = self.tree_ids.get(key)
+        if status is None:
+            return
+        path = status.ryujinx_path or status.icloud_path
+        if path:
+            self._open_path(Path(path))
+
+    def _set_games_filter(self, kind: str) -> None:
+        self.games_filter = kind
+        self._style_filter_buttons()
+        self._fill_games()
+
+    def _style_filter_buttons(self) -> None:
+        for key, button in getattr(self, "filter_buttons", {}).items():
+            active = key == self.games_filter
+            normal = ACCENT_SOFT if active else CARD
+            hover = "#2b3358" if active else CARD_ALT
+            button.configure(
+                bg=normal,
+                fg=ACCENT_DARK if active else MUTED,
+                highlightbackground=ACCENT_SOFT if active else CARD,
+                activebackground=hover,
+            )
+            button._ss_normal = normal  # type: ignore[attr-defined]
+            button._ss_hover = hover  # type: ignore[attr-defined]
+
     def _visible_games(self) -> list[GameStatus]:
-        needle = self.var_games_filter.get().strip().lower() if hasattr(self, "var_games_filter") else ""
-        games = list(self.snapshot.games)
-        if not needle:
-            return games
-        return [
-            game
-            for game in games
-            if needle in game.game_name.lower()
-            or needle in game.title_id.lower()
-            or needle in game.state.lower()
-        ]
+        needle = (
+            self.var_games_filter.get().strip().lower()
+            if hasattr(self, "var_games_filter")
+            else ""
+        )
+        kind = getattr(self, "games_filter", "all")
+        games: list[GameStatus] = []
+        for game in self.snapshot.games:
+            both = bool(game.icloud_path) and bool(game.ryujinx_path)
+            if kind == "both" and not both:
+                continue
+            if kind == "one" and both:
+                continue
+            if kind == "synced" and game.state not in SYNCED_STATES:
+                continue
+            if kind == "unsynced" and game.state in SYNCED_STATES:
+                continue
+            if needle and not (
+                needle in game.game_name.lower()
+                or needle in game.title_id.lower()
+                or needle in game.state.lower()
+            ):
+                continue
+            games.append(game)
+        return games
 
     def _apply_games_filter(self) -> None:
-        if not hasattr(self, "tree"):
+        if not hasattr(self, "games_grid"):
             return
-        self._fill_tree()
+        self._fill_games()
 
     def _update_detail_from_selection(self) -> None:
         status = self.tree_ids.get(self.selected_key)
@@ -1143,6 +1173,7 @@ class SwitchSyncApp:
         self.var_free = tk.StringVar()
         self.var_processes = tk.StringVar()
         self.var_titles = tk.StringVar()
+        self.var_griddb = tk.StringVar()
         self.var_startup = tk.BooleanVar(value=False)
         self.var_background = tk.BooleanVar(value=False)
 
@@ -1164,6 +1195,35 @@ class SwitchSyncApp:
         make_button(folder_actions, "Auto-detect both", self.auto_detect_folders, "secondary").pack(side="left")
         make_button(folder_actions, "Open iCloud folder", self.open_icloud_root, "ghost").pack(side="left", padx=(SPACE_SM, 0))
         make_button(folder_actions, "Open Ryujinx folder", self.open_ryujinx_root, "ghost").pack(side="left", padx=(SPACE_SM, 0))
+
+        art_card, art_inner = card(body)
+        art_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
+        self._section_head(
+            art_inner,
+            "Game artwork",
+            "Covers and posters come from SteamGridDB. A free API key is needed; "
+            "without it the games show a plain tile.",
+        )
+        art_row = tk.Frame(art_inner, bg=CARD)
+        art_row.pack(fill="x")
+        _label(art_row, "API KEY", size=8, bold=True, color=MUTED, bg=CARD).pack(
+            side="left"
+        )
+        art_entry = make_entry(art_row, self.var_griddb)
+        art_entry.configure(show="•")
+        art_entry.pack(side="left", fill="x", expand=True, padx=(SPACE_LG, 0), ipady=5)
+        art_link = _label(
+            art_inner,
+            "Get a free key at steamgriddb.com → profile → preferences → API",
+            size=8,
+            color=ACCENT,
+            bg=CARD,
+        )
+        art_link.configure(cursor="hand2", font=(FONT, 8, "underline"))
+        art_link.pack(anchor="w", pady=(SPACE_XS, 0))
+        art_link.bind(
+            "<Button-1>", lambda _event: webbrowser.open(API_KEY_URL)
+        )
 
         behaviour_card, behaviour_inner = card(body)
         behaviour_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
@@ -1253,6 +1313,7 @@ class SwitchSyncApp:
         self.var_free.set(str(config.minimum_free_bytes // (1024 * 1024)))
         self.var_processes.set(", ".join(config.ryujinx_process_names))
         self.var_titles.set(", ".join(config.sync_title_ids))
+        self.var_griddb.set(getattr(config, "steamgriddb_api_key", ""))
         self.var_startup.set(self.task_exists_cache)
         self.var_background.set(self.service_running)
 
@@ -1343,6 +1404,7 @@ class SwitchSyncApp:
         self.config.minimum_free_bytes = int(free_mb * 1024 * 1024)
         self.config.ryujinx_process_names = processes
         self.config.sync_title_ids = titles
+        self.config.steamgriddb_api_key = self.var_griddb.get().strip()
         try:
             save_config(self.config, self.config_path)
         except OSError as exc:
@@ -1541,6 +1603,7 @@ class SwitchSyncApp:
     def _tick(self) -> None:
         if self.closing:
             return
+        self._drain_artwork()
         try:
             self._refresh_live()
         except Exception:
@@ -1556,6 +1619,103 @@ class SwitchSyncApp:
         self.last_games_refresh = time.monotonic()
         self._run_async("Checking saves", lambda: collect_snapshot(self.config), self._apply_snapshot, quiet=quiet)
 
+    def rescan_games(self) -> None:
+        """Read both save folders again, file by file, and repair header names.
+
+        This is the button to press when a game that exists on both devices is
+        missing. A renamed header such as ``ExtraData0(1)`` is put back under
+        its plain name, so the save can be paired and listed.
+        """
+        if self.busy_label is not None:
+            self._set_status(f"Please wait - {self.busy_label} is still running.")
+            return
+        self._covers.clear()
+
+        def done(result: object) -> None:
+            self._apply_snapshot(result)
+            total = len(self.snapshot.games)
+            paired = sum(1 for game in self.snapshot.games if game.paired)
+            self._set_status(
+                f"Rescan finished: {total} game(s), {paired} on both devices. "
+                "Nothing was copied."
+            )
+            self._toast(f"Rescan finished: {total} game(s) found.")
+
+        self._run_async(
+            "Rescanning games",
+            lambda: collect_snapshot(self.config, repair=True),
+            done,
+        )
+
+    # --------------------------------------------------------------- artwork
+
+    def _cover_for(self, game_name: str) -> object:
+        return self._covers.get(game_name)
+
+    def _photo(self, path: Path) -> object:
+        """Scale a cached cover to the card size. None when Pillow is absent."""
+        if Image is None or ImageOps is None or ImageTk is None:
+            return None
+        try:
+            with Image.open(path) as source:
+                fitted = ImageOps.fit(
+                    source.convert("RGB"),
+                    (COVER_WIDTH, COVER_HEIGHT),
+                    method=Image.LANCZOS,
+                )
+            return ImageTk.PhotoImage(fitted)
+        except Exception:
+            return None
+
+    def _load_covers(self, games: list[GameStatus]) -> None:
+        """Use cached covers, then ask SteamGridDB for the missing ones."""
+        key = (getattr(self.config, "steamgriddb_api_key", "") or "").strip()
+        base = self.config.path("state")
+        missing: list[str] = []
+        for game in games:
+            if game.game_name in self._covers:
+                continue
+            path = cached_cover(base, game.game_name)
+            if path is None:
+                if key and game.game_name not in missing:
+                    missing.append(game.game_name)
+                continue
+            image = self._photo(path)
+            if image is not None:
+                self._covers[game.game_name] = image
+        if not missing or self._artwork_running:
+            return
+        self._artwork_running = True
+
+        def worker() -> None:
+            try:
+                fetch_covers(base, missing, key)
+            except Exception:
+                pass
+            self._art_queue.put(missing)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _drain_artwork(self) -> None:
+        changed = False
+        while True:
+            try:
+                names = self._art_queue.get_nowait()
+            except queue.Empty:
+                break
+            self._artwork_running = False
+            base = self.config.path("state")
+            for name in names:
+                path = cached_cover(base, name)
+                if path is None:
+                    continue
+                image = self._photo(path)
+                if image is not None:
+                    self._covers[name] = image
+                    changed = True
+        if changed and hasattr(self, "games_grid") and not self.closing:
+            self._fill_games()
+
     def _apply_snapshot(self, result: object) -> None:
         snapshot = result
         assert isinstance(snapshot, Snapshot)
@@ -1570,38 +1730,43 @@ class SwitchSyncApp:
                 self._set_status(" · ".join(snapshot.problems))
             else:
                 self._set_status(f"{len(snapshot.games)} game(s) found. Nothing is copied during a check.")
-        self._fill_tree()
+        self._fill_games()
         self._refresh_live()
         self.refresh_log(force=True)
+        self._load_covers(snapshot.games)
 
-    def _fill_tree(self) -> None:
-        previous = self.selected_key
-        self.tree.delete(*self.tree.get_children())
-        self.tree_ids = {}
+    def _fill_games(self) -> None:
+        """Draw the cover wall for the filter and search text that are set."""
+        if not hasattr(self, "games_grid"):
+            return
         games = self._visible_games()
-        needle = self.var_games_filter.get().strip().lower() if hasattr(self, "var_games_filter") else ""
-        if hasattr(self, "games_filter_hint"):
-            self.games_filter_hint.configure(text=f"{len(games)} shown" if needle else "")
-        for index, status in enumerate(games):
-            tag = "even" if index % 2 else "odd"
-            _, _, symbol = _status_look(status.state)
-            self.tree.insert("", "end", iid=status.identity_key, values=(status.game_name, status.icloud_id or "-", status.ryujinx_id or "-", f"{symbol}  {status.state}", local_time(status.last_sync_utc) if status.last_sync_utc else "Never"), tags=(tag,))
-            self.tree_ids[status.identity_key] = status
+        self.tree_ids = {game.identity_key: game for game in games}
+        if self.selected_key not in self.tree_ids:
+            self.selected_key = games[0].identity_key if games else ""
+        self.games_grid.set_games(games, self.selected_key)
+        needle = self.var_games_filter.get().strip()
+        total = len(self.snapshot.games)
+        if total:
+            if needle or getattr(self, "games_filter", "all") != "all":
+                self.games_filter_hint.configure(text=f"{len(games)} of {total}")
+            else:
+                self.games_filter_hint.configure(text=f"{total} game(s)")
+        else:
+            self.games_filter_hint.configure(text="")
         if games:
             self.games_empty.pack_forget()
         else:
-            empty_text = (f"No game matches '{self.var_games_filter.get().strip()}'." if needle else "No games found yet. Open a game in Ryujinx or sync from the phone, then click Refresh.")
-            self.games_empty.configure(text=empty_text)
-            self.games_empty.pack(side="bottom", pady=18)
-        if previous in self.tree_ids:
-            self.tree.selection_set(previous)
-            self.tree.see(previous)
-        elif games:
-            first = games[0].identity_key
-            self.tree.selection_set(first)
-            self.selected_key = first
-        else:
-            self.selected_key = ""
+            if needle:
+                text = f"No game matches \u201c{needle}\u201d."
+            elif getattr(self, "games_filter", "all") != "all":
+                text = "No game matches this filter yet."
+            else:
+                text = (
+                    "No games found yet. Open a game in Ryujinx or on the "
+                    "phone, then click Rescan games."
+                )
+            self.games_empty.configure(text=text)
+            self.games_empty.pack(fill="x", pady=SPACE_LG, before=self.games_grid)
         self._update_detail_from_selection()
 
     def start_sync(self) -> None:
@@ -1780,9 +1945,15 @@ class SwitchSyncApp:
             toast = tk.Toplevel(self.root)
             toast.overrideredirect(True)
             toast.attributes("-topmost", True)
-            frame = tk.Frame(toast, bg=TEXT, bd=0, highlightthickness=0)
+            frame = tk.Frame(
+                toast,
+                bg=CARD_ALT,
+                bd=0,
+                highlightthickness=1,
+                highlightbackground=BORDER,
+            )
             frame.pack(fill="both", expand=True)
-            _label(frame, message, size=9, color="white", bg=TEXT).pack()
+            _label(frame, message, size=9, color=TEXT, bg=CARD_ALT).pack()
             frame.winfo_children()[0].configure(padx=SPACE_LG, pady=SPACE_MD)
             toast.update_idletasks()
             x = self.root.winfo_x() + self.root.winfo_width() - toast.winfo_width() - 24

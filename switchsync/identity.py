@@ -58,6 +58,21 @@ class SaveIdentity:
     save_index: int
 
     @property
+    def pair_key(self) -> str:
+        """Title, save type and save index, without the user id.
+
+        MelonX and Ryujinx each create their own user id for the same person,
+        so a save that exists on both sides often carries a different user id
+        there. The game and the save slot are the same save; the user id only
+        tells two profiles apart.
+        """
+        return f"{self.title_id}|{self.save_type}|{self.save_index}"
+
+    @property
+    def title_key(self) -> str:
+        return self.title_id
+
+    @property
     def key(self) -> str:
         return f"{self.title_id}|{self.save_type}|{self.save_index}|{self.user_id}"
 

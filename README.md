@@ -50,21 +50,42 @@ flowchart LR
 
 ## A tour of the window
 
-<img src="assets/screenshots/dashboard.png" alt="The SwitchSync window showing the dashboard" width="860">
+The window is dark, with a sidebar on the left and five pages:
 
-The window has five tabs across the top:
-
-| Tab | What it is for |
+| Page | What it is for |
 | --- | --- |
-| **Dashboard** | Your games, the live sync state, and the buttons you use most: **Start sync**, **Stop**, **Check now**, and **Sync now**. |
+| **Dashboard** | Your games as covers, the live sync state, and the buttons you use most. |
 | **Backups** | Copies kept from before a save was replaced. Older copies rotate out automatically. |
 | **Activity log** | A plain list of every check, copy, backup, and error. |
-| **Settings** | The two folder paths, the startup checkbox, and the background-sync controls. |
+| **Settings** | The folder paths, the SteamGridDB key, the startup checkbox, and the background-sync controls. |
 | **Setup & help** | The first-time checklist and both iPhone shortcut links. |
 
 The four cards at the top of the Dashboard answer the questions people ask first:
 is background sync running, is Ryujinx open, is iCloud connected, and how many
 games SwitchSync found.
+
+### Games as covers
+
+The Dashboard shows one card per game: the cover from SteamGridDB, the state,
+and which devices hold the save. Select a card to see both folder paths and the
+buttons for that game. Double-click a card to open its folder.
+
+Above the cards are filters:
+
+| Filter | Shows |
+| --- | --- |
+| **All** | Every game SwitchSync found. |
+| **Both emulators** | Games that exist on the iPhone and on the PC. |
+| **One side only** | Games that exist on one device only, so the other folder can be made. |
+| **Synced** | Games whose two copies already match. |
+| **Not synced** | Games with a newer side, or a save that still needs a copy. |
+
+A search box on the right finds one game by name or title id.
+
+Covers need a free [SteamGridDB](https://www.steamgriddb.com/profile/preferences/api)
+API key. Open **Settings**, paste the key in **Game artwork**, and click
+**Save settings**. Without a key the games show a plain tile and sync works as
+usual. Covers are downloaded once and kept in `state\artwork`.
 
 ## Before you begin
 
@@ -248,6 +269,7 @@ Once setup is done, you do not need to open SwitchSync again.
 | **Sync now** | Copies in both directions right away, newest wins | When you do not want to wait |
 | **Get from iPhone** | Copies the selected game from iCloud to Ryujinx | When the phone has the save you want |
 | **Send to iPhone** | Copies the selected game from Ryujinx to iCloud | When the PC has the save you want |
+| **Rescan games** | Reads both save folders again, header by header, and repairs a renamed header | When a game that exists on both devices is missing from the list |
 | **Refresh** | Scans the folders again | After adding a game or changing a path |
 | **Backups** | Shows copies made before a save was replaced | When you need to restore an older save |
 | **Activity log** | Shows what SwitchSync is doing | When you want to check that it is working |
@@ -303,7 +325,13 @@ new app.
 2. If the save is only on the phone, open MelonX once and let AutoUploadMelonX
    upload it.
 3. Wait for iCloud to download the folder.
-4. Click **Refresh** in SwitchSync.
+4. Click **Rescan games** in SwitchSync. It reads both save folders again, file
+   by file, and repairs a header that iCloud renamed.
+
+A game is paired by the title id inside the save. The user id and the save type
+may differ between MelonX and Ryujinx, so those do not stop a pair. If one game
+is still missing, set the **Both emulators** filter: a save that exists on both
+devices is listed there.
 
 ### The phone save is not on the PC yet
 
@@ -437,7 +465,8 @@ it automatically".
   "log_file": "logs/sync.log",
   "backup_dir": "backups",
   "stop_file": "state/stop.request",
-  "minimum_free_bytes": 209715200
+  "minimum_free_bytes": 209715200,
+  "steamgriddb_api_key": ""
 }
 ```
 
@@ -457,6 +486,8 @@ it automatically".
 - `sync_title_ids`: title ids to handle. Empty means every game.
 - `stop_file`: the file the window creates to ask the watcher to stop.
 - `minimum_free_bytes`: free space that must remain after a copy.
+- `steamgriddb_api_key`: the free SteamGridDB key used for game covers. An empty
+  value means no artwork lookup.
 
 </details>
 

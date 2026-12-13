@@ -17,6 +17,7 @@ from .backup import (
     snapshot_save,
 )
 from .inventory import (
+    SKIP_NAMES,
     CloudFileUnavailable,
     PairedSave,
     content_files,
@@ -117,13 +118,29 @@ def classify(
 
 
 def newest_mtime(save_dir: Path) -> float:
-    """Newest modification time of the save content, not of the folder."""
+    """Newest write time of the files in a save, read one by one.
+
+    The folder time is not a reliable answer. iCloud on Windows rewrites the
+    parent folder less often than the files inside it, and a synced folder can
+    show a date that is hours or days old. So every file is read directly,
+    including the ExtraData headers, because a save writes them with its
+    content. The folder time is used only when the folder holds no file.
+    """
     times: list[float] = []
     for path in content_files(save_dir).values():
         try:
             times.append(path.stat().st_mtime)
         except OSError:
             continue
+    if not times:
+        # A save with no content file (a header-only save): read the header.
+        for path in save_dir.rglob("*"):
+            if not path.is_file() or path.name in SKIP_NAMES:
+                continue
+            try:
+                times.append(path.stat().st_mtime)
+            except OSError:
+                continue
     if not times:
         try:
             times.append(save_dir.stat().st_mtime)

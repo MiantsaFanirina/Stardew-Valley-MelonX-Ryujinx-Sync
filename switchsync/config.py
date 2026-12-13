@@ -33,6 +33,7 @@ class Config:
     backup_dir: str = "backups"
     stop_file: str = "state/stop.request"
     minimum_free_bytes: int = 200 * 1024 * 1024
+    steamgriddb_api_key: str = ""
 
     def path(self, relative: str) -> Path:
         candidate = Path(relative)

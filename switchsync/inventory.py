@@ -127,44 +127,121 @@ def scan_saves(
     return locations
 
 
+def _make_pair(
+    icloud: SaveLocation | None, ryujinx: SaveLocation | None
+) -> PairedSave:
+    """Build one pair. The Ryujinx identity is the state key, so the baseline
+    recorded before this version still matches."""
+    present = [item for item in (icloud, ryujinx) if item is not None]
+    identity = ryujinx.identity if ryujinx is not None else icloud.identity  # type: ignore[union-attr]
+    title_id = present[0].identity.title_id
+    named = [item.game_name for item in present if item.game_name != title_id]
+    game_name = named[0] if named else title_id
+    return PairedSave(
+        identity=identity,
+        game_name=game_name,
+        icloud=icloud,
+        ryujinx=ryujinx,
+    )
+
+
 def pair_saves(
     icloud_saves: list[SaveLocation],
     ryujinx_saves: list[SaveLocation],
 ) -> tuple[list[PairedSave], list[str]]:
-    """Pair saves by identity. Duplicate identities are reported and skipped."""
-    problems: list[str] = []
-    grouped: dict[str, dict[str, list[SaveLocation]]] = {
-        "icloud": defaultdict(list),
-        "ryujinx": defaultdict(list),
-    }
-    for location in icloud_saves:
-        grouped["icloud"][location.identity.key].append(location)
-    for location in ryujinx_saves:
-        grouped["ryujinx"][location.identity.key].append(location)
+    """Pair the two sides. Matching is tolerant on purpose.
 
-    keys = set(grouped["icloud"]) | set(grouped["ryujinx"])
+    MelonX and Ryujinx do not store the same numbers for the same game. The
+    user id is created on each device, and the save type can differ too. A
+    strict match on every header field hid real pairs (Hollow Knight on both
+    emulators was one), so pairing runs in three passes:
+
+    1. same title, save type, save index and user id: exact,
+    2. same title, save type and save index: the user id differs,
+    3. same title only, with one save on each side: the save shape differs.
+
+    A save with no twin on the other side is still listed, so the window can
+    show it and create the missing folder.
+    """
+    problems: list[str] = []
     pairs: list[PairedSave] = []
-    for key in sorted(keys):
-        icloud_group = grouped["icloud"].get(key, [])
-        ryujinx_group = grouped["ryujinx"].get(key, [])
-        present = icloud_group + ryujinx_group
-        identity = present[0].identity
-        named = [item.game_name for item in present if item.game_name != identity.title_id]
-        game_name = named[0] if named else identity.title_id
-        if len(icloud_group) > 1 or len(ryujinx_group) > 1:
+    used_icloud: set[int] = set()
+    used_ryujinx: set[int] = set()
+
+    def group(items: list[SaveLocation], attr: str) -> dict[str, list[SaveLocation]]:
+        grouped: dict[str, list[SaveLocation]] = defaultdict(list)
+        for item in items:
+            grouped[getattr(item.identity, attr)].append(item)
+        return grouped
+
+    icloud_by_key = group(icloud_saves, "pair_key")
+    ryujinx_by_key = group(ryujinx_saves, "pair_key")
+
+    for key in sorted(set(icloud_by_key) | set(ryujinx_by_key)):
+        left_group = icloud_by_key.get(key, [])
+        right_group = ryujinx_by_key.get(key, [])
+        # Pass 1: the same profile, so the same user id.
+        for save in left_group:
+            if id(save) in used_icloud:
+                continue
+            mate = next(
+                (
+                    other
+                    for other in right_group
+                    if id(other) not in used_ryujinx
+                    and other.identity.user_id == save.identity.user_id
+                ),
+                None,
+            )
+            if mate is not None:
+                used_icloud.add(id(save))
+                used_ryujinx.add(id(mate))
+                pairs.append(_make_pair(save, mate))
+        # Pass 2: one save on each side, so the same save with another user id.
+        left_rest = [item for item in left_group if id(item) not in used_icloud]
+        right_rest = [item for item in right_group if id(item) not in used_ryujinx]
+        if len(left_rest) == 1 and len(right_rest) == 1:
+            used_icloud.add(id(left_rest[0]))
+            used_ryujinx.add(id(right_rest[0]))
+            pairs.append(_make_pair(left_rest[0], right_rest[0]))
+
+    # Pass 3: the save type or save index differs, but the game has one save
+    # on each side, so it is still the same game.
+    left_over = [item for item in icloud_saves if id(item) not in used_icloud]
+    right_over = [item for item in ryujinx_saves if id(item) not in used_ryujinx]
+    icloud_by_title = group(left_over, "title_key")
+    ryujinx_by_title = group(right_over, "title_key")
+    for title in sorted(set(icloud_by_title) | set(ryujinx_by_title)):
+        left_group = icloud_by_title.get(title, [])
+        right_group = ryujinx_by_title.get(title, [])
+        if len(left_group) == 1 and len(right_group) == 1:
+            used_icloud.add(id(left_group[0]))
+            used_ryujinx.add(id(right_group[0]))
+            pairs.append(_make_pair(left_group[0], right_group[0]))
+
+    # Whatever is left: a save on one side only, or a real duplicate.
+    left_over = [item for item in icloud_saves if id(item) not in used_icloud]
+    right_over = [item for item in ryujinx_saves if id(item) not in used_ryujinx]
+    icloud_by_title = group(left_over, "title_key")
+    ryujinx_by_title = group(right_over, "title_key")
+    for title in sorted(set(icloud_by_title) | set(ryujinx_by_title)):
+        left_group = icloud_by_title.get(title, [])
+        right_group = ryujinx_by_title.get(title, [])
+        if len(left_group) > 1 or len(right_group) > 1:
+            sample = (left_group or right_group)[0]
             problems.append(
-                f"{game_name} ({identity.describe()}) appears more than once "
-                "on one side; that save was left untouched."
+                f"{sample.game_name} ({sample.identity.describe()}) appears more "
+                "than once on one side; those saves were left untouched."
             )
             continue
         pairs.append(
-            PairedSave(
-                identity=identity,
-                game_name=game_name,
-                icloud=icloud_group[0] if icloud_group else None,
-                ryujinx=ryujinx_group[0] if ryujinx_group else None,
+            _make_pair(
+                left_group[0] if left_group else None,
+                right_group[0] if right_group else None,
             )
         )
+
+    pairs.sort(key=lambda item: (item.game_name.lower(), item.identity.key))
     return pairs, problems
 
 

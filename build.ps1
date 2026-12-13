@@ -34,6 +34,8 @@ function Build-Exe([string]$python, [string]$arch) {
         --add-data "$icon;." `
         --hidden-import pystray `
         --hidden-import PIL `
+        --hidden-import PIL.ImageTk `
+        --hidden-import PIL.ImageOps `
         --distpath "dist\$arch" `
         --workpath "build\$arch" `
         --specpath "build\$arch" `

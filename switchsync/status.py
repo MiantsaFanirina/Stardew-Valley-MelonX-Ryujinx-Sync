@@ -226,8 +226,15 @@ def status_for_pair(pair: PairedSave, baseline: SaveBaseline | None) -> GameStat
     return status
 
 
-def collect_snapshot(config: Config, include_games: bool = True) -> Snapshot:
-    """Scan both sides without writing anything."""
+def collect_snapshot(
+    config: Config, include_games: bool = True, repair: bool = False
+) -> Snapshot:
+    """Scan both sides without writing anything.
+
+    With ``repair`` the headers are read again and a renamed header such as
+    ``ExtraData0(1)`` is put back under its plain name, which is what the
+    Rescan button in the window asks for.
+    """
     snapshot = Snapshot(state=load_state(config.path(config.state_file)))
     try:
         environment = resolve_environment(
@@ -240,8 +247,13 @@ def collect_snapshot(config: Config, include_games: bool = True) -> Snapshot:
     if not include_games:
         return snapshot
     names = load_game_names(environment.ryujinx_games)
-    icloud = scan_saves(environment.icloud_saves, names)
-    ryujinx = scan_saves(environment.ryujinx_saves, names)
+    quarantine = config.path(config.backup_dir) / "renamed-headers" if repair else None
+    icloud = scan_saves(
+        environment.icloud_saves, names, repair=repair, quarantine_root=quarantine
+    )
+    ryujinx = scan_saves(
+        environment.ryujinx_saves, names, repair=repair, quarantine_root=quarantine
+    )
     pairs, problems = pair_saves(icloud, ryujinx)
     allowed = config.allowed_title_ids
     if allowed is not None:
