@@ -68,6 +68,7 @@ Source: "..\HOW_TO_RUN_AND_STOP.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\install_startup.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\uninstall_startup.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\switchsync.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\fonts\LICENSE-lucide.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\SwitchSync"; Filename: "{app}\SwitchSync.exe"; IconFilename: "{app}\switchsync.ico"

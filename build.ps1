@@ -33,6 +33,8 @@ function Build-Exe([string]$python, [string]$arch) {
         --name SwitchSync `
         --icon $icon `
         --add-data "$icon;." `
+        --add-data "$root\assets\switchsync.png;." `
+        --add-data "$root\assets\fonts\lucide.ttf;." `
         --hidden-import pystray `
         --hidden-import PIL `
         --hidden-import PIL.ImageTk `

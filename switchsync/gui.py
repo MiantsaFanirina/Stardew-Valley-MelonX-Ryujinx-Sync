@@ -1,19 +1,13 @@
 """The SwitchSync window.
 
-Design brief: this is a save sync tool, not a dashboard. The window answers
-three questions in this order: is sync running, which game am I looking at,
-and what can I do with it.
+One shell with a navigation sidebar and six pages: Home, Library, Activity,
+Backups, Settings and Help. It answers three questions in order: is sync
+running, which game am I looking at, and what can I do with it.
 
-Layout:
-- a top bar with the mark and three live state chips,
-- an icon rail for pages, so the content keeps the width,
-- Home, which shows the watcher and the selected game,
-- Library, which shows every game as a cover with filters,
-- Backups, Activity, Settings, Help.
-
-Tk has no rounded corners or shadows, so depth comes from a 1 px border and a
-second, slightly lighter surface. Covers arrive from SteamGridDB; without a key
-the card draws a plain tile with the game initials.
+Everything visual comes from :mod:`switchsync.theme` and
+:mod:`switchsync.widgets`, so the palette, type scale, rounding and spacing are
+identical on every screen. Icons are the real Lucide outline set, shipped with
+the app.
 
 The window never copies a save itself. It asks the same engine the command line
 and the hidden watcher use, so every action keeps the usual backup and
@@ -23,6 +17,7 @@ verification rules.
 from __future__ import annotations
 
 import os
+import math
 import queue
 import sys
 import threading
@@ -32,7 +27,7 @@ from pathlib import Path
 from typing import Callable
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 
 try:
     import pystray
@@ -48,7 +43,7 @@ except Exception:  # pragma: no cover - tray is optional
     _TRAY_AVAILABLE = False
 
 from . import __version__
-from . import titledb
+from . import dialogs, icons, theme, titledb
 from .artwork import (
     API_KEY_URL,
     api_key,
@@ -65,6 +60,7 @@ from .gamecards import (
     COVER_WIDTH,
     GameCardGrid,
     SYNCED_STATES,
+    state_colours,
     state_label,
 )
 from .logging_setup import Logger
@@ -78,16 +74,6 @@ from .startup import (
     uninstall_task,
 )
 from .status import (
-    BOTH_CHANGED,
-    DIFFERENT,
-    EMPTY,
-    ICLOUD_NEWER,
-    IN_SYNC,
-    ONLY_ICLOUD,
-    ONLY_PC,
-    PC_NEWER,
-    READY,
-    WAITING,
     GameStatus,
     Snapshot,
     collect_snapshot,
@@ -97,30 +83,23 @@ from .status import (
 )
 from .theme import (
     ACCENT,
-    ACCENT_DARK,
     ACCENT_SOFT,
+    ACCENT_TEXT,
     AMBER,
-    AMBER_BG,
     BG,
-    BLUE,
-    BLUE_BG,
+    BG_SOFT,
     BORDER,
+    BORDER_STRONG,
     CARD,
     CARD_ALT,
     FAINT,
-    FONT,
     GREEN,
-    GREEN_BG,
-    MONO,
     MUTED,
     RED,
-    RED_BG,
+    RED_SOFT,
+    SECONDARY,
     SIDEBAR,
-    SIDEBAR_ACTIVE,
-    SIDEBAR_FAINT,
-    SIDEBAR_HOVER,
-    SIDEBAR_TEXT,
-    SLATE_BG,
+    SIDEBAR_WIDTH,
     SPACE_LG,
     SPACE_MD,
     SPACE_SM,
@@ -130,6 +109,23 @@ from .theme import (
     TERMINAL_BG,
     TERMINAL_FG,
     TEXT,
+)
+from .widgets import (
+    BusyBar,
+    Button,
+    Card,
+    CheckRow,
+    EmptyState,
+    LinkButton,
+    Pill,
+    ScrollArea,
+    SearchField,
+    SectionHeader,
+    TextInput,
+    ToastManager,
+    draw_round_rect,
+    hline,
+    label as raw_label,
 )
 
 SHORTCUT_LINKS = (
@@ -148,30 +144,55 @@ SHORTCUT_LINKS = (
 )
 
 PAGES = (
-    ("home", "Home", "⌂"),
-    ("library", "Library", "▦"),
-    ("activity", "Activity", "≡"),
-    ("backups", "Backups", "⧉"),
-    ("settings", "Settings", "⚙"),
-    ("help", "Help", "?"),
+    ("home", "Home", "house"),
+    ("library", "Library", "library"),
+    ("activity", "Activity", "activity"),
+    ("backups", "Backups", "archive"),
+    ("settings", "Settings", "settings"),
+    ("help", "Help", "circle-question-mark"),
 )
 
-STATUS_LOOK = {
-    IN_SYNC: (GREEN_BG, GREEN, "✓"),
-    READY: (GREEN_BG, GREEN, "✓"),
-    ICLOUD_NEWER: (AMBER_BG, AMBER, "▲"),
-    PC_NEWER: (AMBER_BG, AMBER, "▼"),
-    BOTH_CHANGED: (AMBER_BG, AMBER, "⇅"),
-    DIFFERENT: (AMBER_BG, AMBER, "≠"),
-    ONLY_ICLOUD: (BLUE_BG, BLUE, "●"),
-    ONLY_PC: (BLUE_BG, BLUE, "●"),
-    WAITING: (SLATE_BG, MUTED, "…"),
-    EMPTY: (SLATE_BG, MUTED, "-"),
+PAGE_BLURB = {
+    "home": "The state of your saves, at a glance.",
+    "library": "Every save found on this PC and in iCloud.",
+    "activity": "Everything SwitchSync has done, newest last.",
+    "backups": "A copy of every save before it was replaced.",
+    "settings": "Folders, timings and the hidden watcher.",
+    "help": "How to get the phone and the PC in step.",
 }
 
+_PAGE_ICON = {key: icon for key, _text, icon in PAGES}
 
-def _status_look(state: str) -> tuple[str, str, str]:
-    return STATUS_LOOK.get(state, (SLATE_BG, MUTED, "•"))
+
+def icon_for_page(name: str) -> str:
+    return _PAGE_ICON.get(name, "circle-dot")
+
+
+def _label(
+    parent: tk.Misc,
+    text: str,
+    *,
+    size: float = 10,
+    bold: bool = False,
+    color: str = TEXT,
+    bg: str | None = None,
+    anchor: str = "w",
+    justify: str = "left",
+    wrap: int = 0,
+    display: bool = False,
+) -> tk.Label:
+    return raw_label(
+        parent,
+        text,
+        size=size,
+        weight="bold" if bold else "normal",
+        color=color,
+        bg=bg,
+        anchor=anchor,
+        justify=justify,
+        wrap=wrap,
+        display=display,
+    )
 
 
 def _short_path(path: str, limit: int = 52) -> str:
@@ -199,349 +220,230 @@ def _initials(name: str) -> str:
     return (words[0][0] + words[1][0]).upper()
 
 
-# ---------------------------------------------------------------- components
+def _status_look(state: str) -> tuple[str, str, str]:
+    fill, fg = state_colours(state)
+    return fill, fg, state_label(state)
 
 
-def _bind_hover(button: tk.Button, normal: str, hover: str) -> None:
-    """Hover colour that never fights the disabled or active state."""
+def _dark_titlebar(window: tk.Misc) -> None:
+    """Ask Windows 10/11 for the dark title bar that matches the window."""
+    try:
+        import ctypes
 
-    button._ss_normal = normal  # type: ignore[attr-defined]
-    button._ss_hover = hover  # type: ignore[attr-defined]
-
-    def enter(_event: object) -> None:
-        if str(button["state"]) != "disabled":
-            button.configure(bg=hover)
-
-    def leave(_event: object) -> None:
-        if str(button["state"]) != "disabled":
-            button.configure(bg=getattr(button, "_ss_normal", normal))
-
-    button.bind("<Enter>", enter)
-    button.bind("<Leave>", leave)
-
-
-def make_button(
-    parent: tk.Misc,
-    text: str,
-    command: Callable[[], None],
-    kind: str = "secondary",
-) -> tk.Button:
-    """One button style everywhere: primary, secondary, ghost, danger, chip."""
-    palette = {
-        "primary": (ACCENT, "#ffffff", ACCENT_DARK, "#0b0d10", ACCENT),
-        "secondary": (CARD_ALT, TEXT, "#242a34", TEXT, BORDER),
-        "ghost": (BG, MUTED, CARD_ALT, TEXT, BG),
-        "flat": (CARD, MUTED, CARD_ALT, TEXT, CARD),
-        "danger": (CARD, RED, RED_BG, RED, BORDER),
-        "rail": (SIDEBAR_HOVER, SIDEBAR_TEXT, "#232833", "#ffffff", SIDEBAR_HOVER),
-        "rail-exit": (SIDEBAR_HOVER, "#f0b4ae", "#3a2624", "#ffffff", SIDEBAR_HOVER),
-        "chip": (CARD, MUTED, CARD_ALT, TEXT, CARD),
-        "chip-on": (ACCENT_SOFT, ACCENT_DARK, "#2b3358", ACCENT_DARK, ACCENT_SOFT),
-    }
-    normal_bg, fg, hover_bg, hover_fg, ring = palette.get(kind, palette["secondary"])
-    button = tk.Button(
-        parent,
-        text=text,
-        command=command,
-        bg=normal_bg,
-        fg=fg,
-        activebackground=hover_bg,
-        activeforeground=hover_fg,
-        disabledforeground=FAINT,
-        relief="flat",
-        bd=0,
-        padx=SPACE_LG,
-        pady=7,
-        cursor="hand2",
-        font=(FONT, 9, "bold"),
-        highlightthickness=1,
-        highlightbackground=ring,
-        highlightcolor=ACCENT,
-        takefocus=True,
-    )
-    button._ss_kind = kind  # type: ignore[attr-defined]
-    _bind_hover(button, normal_bg, hover_bg)
-    return button
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        enabled = ctypes.c_int(1)
+        for attribute in (20, 19):
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, attribute, ctypes.byref(enabled), ctypes.sizeof(enabled)
+            )
+        # COLORREF is 0x00BBGGRR.
+        caption = ctypes.c_int(0x000E0A09)
+        border = ctypes.c_int(0x00202632)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption)
+        )
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, 34, ctypes.byref(border), ctypes.sizeof(border)
+        )
+    except Exception:
+        pass
 
 
-def make_entry(parent: tk.Misc, variable: tk.StringVar) -> tk.Entry:
-    """Text input with a visible focus ring."""
-    return tk.Entry(
-        parent,
-        textvariable=variable,
-        bg=CARD_ALT,
-        fg=TEXT,
-        insertbackground=TEXT,
-        selectbackground=ACCENT_SOFT,
-        selectforeground=TEXT,
-        disabledbackground=CARD,
-        disabledforeground=FAINT,
-        relief="flat",
-        highlightthickness=1,
-        highlightbackground=BORDER,
-        highlightcolor=ACCENT,
-        font=(FONT, 10),
-        bd=0,
-    )
-
-
-def card(parent: tk.Misc, padding: int = SPACE_LG) -> tuple[tk.Frame, tk.Frame]:
-    """Bordered surface. Tk has no soft shadow, so the border does the work."""
-    outer = tk.Frame(
-        parent,
-        bg=CARD,
-        bd=0,
-        highlightthickness=1,
-        highlightbackground=BORDER,
-    )
-    inner = tk.Frame(outer, bg=CARD)
-    inner.pack(fill="both", expand=True, padx=padding, pady=padding)
-    return outer, inner
-
-
-def _label(
-    parent: tk.Misc,
-    text: str,
-    *,
-    size: int = 10,
-    bold: bool = False,
-    color: str = TEXT,
-    bg: str = BG,
-    anchor: str = "w",
-    justify: str = "left",
-    wraplength: int | None = None,
-) -> tk.Label:
-    return tk.Label(
-        parent,
-        text=text,
-        bg=bg,
-        fg=color,
-        font=(FONT, size, "bold" if bold else "normal"),
-        anchor=anchor,
-        justify=justify,
-        wraplength=wraplength or 0,
-    )
-
-
-def _eyebrow(parent: tk.Misc, text: str) -> tk.Label:
-    return _label(parent, text.upper(), size=8, bold=True, color=FAINT, bg=CARD)
-
-
-class ScrollFrame(tk.Frame):
-    """A vertically scrollable page with a mouse-wheel zone."""
-
-    def __init__(self, parent: tk.Misc) -> None:
-        super().__init__(parent, bg=BG)
-        self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
-        self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
-        self.inner = tk.Frame(self.canvas, bg=BG)
-        self.window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
-        self.canvas.configure(yscrollcommand=self.scrollbar.set)
-        self.canvas.pack(side="left", fill="both", expand=True)
-        self.scrollbar.pack(side="right", fill="y")
-        self.inner.bind("<Configure>", self._on_inner)
-        self.canvas.bind("<Configure>", self._on_canvas)
-        self.canvas.bind("<Enter>", self._bind_wheel)
-        self.canvas.bind("<Leave>", self._unbind_wheel)
-
-    def _on_inner(self, _event: object) -> None:
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-
-    def _on_canvas(self, event: tk.Event) -> None:
-        self.canvas.itemconfigure(self.window, width=event.width)
-
-    def _bind_wheel(self, _event: object) -> None:
-        self.canvas.bind_all("<MouseWheel>", self._wheel)
-
-    def _unbind_wheel(self, _event: object) -> None:
-        self.canvas.unbind_all("<MouseWheel>")
-
-    def _wheel(self, event: tk.Event) -> None:
-        self.canvas.yview_scroll(int(-event.delta / 120), "units")
-
-
-class RailButton(tk.Canvas):
-    """One page button in the icon rail, with a drawn icon.
-
-    Glyph fonts are not reliable for these symbols on every Windows build, so
-    each icon is drawn with lines. That keeps the rail sharp at every scale.
-    """
-
-    WIDTH = 44
-    HEIGHT = 38
+class NavItem(tk.Canvas):
+    """A sidebar destination: real icon, label, and an active marker."""
 
     def __init__(
         self,
         parent: tk.Misc,
-        kind: str,
+        icon: str,
+        text: str,
         command: Callable[[], None],
-        hint: Callable[[str], None] | None = None,
-        label: str = "",
+        *,
+        danger: bool = False,
+        active: bool = False,
     ) -> None:
         super().__init__(
             parent,
-            width=self.WIDTH,
-            height=self.HEIGHT,
+            height=theme.px(40),
             bg=SIDEBAR,
             highlightthickness=0,
             bd=0,
             cursor="hand2",
+            takefocus=True,
         )
-        self.kind = kind
+        self.icon_name = icon
+        self.text = text
         self.command = command
-        self.hint = hint
-        self.label = label
-        self.active = False
+        self.danger = danger
+        self.active = active
         self.hovering = False
-        self.bind("<Button-1>", lambda _event: self.command())
+        self.focused = False
+        self.bind("<Configure>", lambda _e: self._draw())
         self.bind("<Enter>", self._enter)
         self.bind("<Leave>", self._leave)
-        self._draw()
-
-    def _enter(self, _event: object = None) -> None:
-        self.hovering = True
-        self._draw()
-        if self.hint is not None and self.label:
-            self.hint(self.label)
-
-    def _leave(self, _event: object = None) -> None:
-        self.hovering = False
-        self._draw()
+        self.bind("<Button-1>", self._click)
+        self.bind("<FocusIn>", self._focus_in)
+        self.bind("<FocusOut>", self._focus_out)
+        self.bind("<Return>", self._key)
+        self.bind("<space>", self._key)
 
     def set_active(self, active: bool) -> None:
         if self.active != active:
             self.active = active
             self._draw()
 
+    def _enter(self, _event: object = None) -> None:
+        self.hovering = True
+        self._draw()
+
+    def _leave(self, _event: object = None) -> None:
+        self.hovering = False
+        self._draw()
+
+    def _focus_in(self, _event: object = None) -> None:
+        self.focused = True
+        self._draw()
+
+    def _focus_out(self, _event: object = None) -> None:
+        self.focused = False
+        self._draw()
+
+    def _click(self, _event: object = None) -> None:
+        self.focus_set()
+        self.command()
+
+    def _key(self, _event: object = None) -> str:
+        self.command()
+        return "break"
+
     def _draw(self) -> None:
         self.delete("all")
-        background = SIDEBAR
+        width = self.winfo_width()
+        if width <= 1:
+            width = theme.px(SIDEBAR_WIDTH - 24)
+        height = theme.px(40)
         if self.active:
-            background = SIDEBAR_ACTIVE
+            draw_round_rect(
+                self, 0, 0, width, height, theme.px(9), CARD_ALT, CARD_ALT
+            )
+            draw_round_rect(
+                self, 0, theme.px(10), theme.px(3), height - theme.px(10),
+                theme.px(1.5), ACCENT, ACCENT,
+            )
         elif self.hovering:
-            background = SIDEBAR_HOVER
-        colour = ACCENT_DARK if self.active else SIDEBAR_TEXT
-        radius = 9
-        x1, y1, x2, y2 = 3, 2, self.WIDTH - 3, self.HEIGHT - 2
-        self.create_polygon(
-            [
-                x1 + radius, y1, x2 - radius, y1, x2, y1 + radius,
-                x2, y2 - radius, x2 - radius, y2, x1 + radius, y2,
-                x1, y2 - radius, x1, y1 + radius,
-            ],
-            fill=background,
-            outline="",
-        )
-        self._icon(colour)
-
-    def _icon(self, colour: str) -> None:
-        width = 2
-        kind = self.kind
-        if kind == "home":
-            self.create_line(11, 20, 22, 10, 33, 20, fill=colour, width=width, capstyle="round")
-            self.create_line(14, 19, 14, 30, 30, 30, 30, 19, fill=colour, width=width, capstyle="round")
-            self.create_line(22, 24, 22, 30, fill=colour, width=width, capstyle="round")
-        elif kind == "library":
-            for left in (12, 23):
-                for top in (10, 21):
-                    self.create_rectangle(
-                        left, top, left + 8, top + 8, outline=colour, width=width
-                    )
-        elif kind == "activity":
-            for centre in (12, 20, 28):
-                self.create_line(12, centre, 32, centre, fill=colour, width=width, capstyle="round")
-                self.create_oval(10, centre - 1, 13, centre + 2, fill=colour, outline="")
-        elif kind == "backups":
-            self.create_rectangle(12, 12, 32, 30, outline=colour, width=width)
-            self.create_line(22, 27, 22, 17, fill=colour, width=width, capstyle="round")
-            self.create_line(18, 21, 22, 17, 26, 21, fill=colour, width=width, capstyle="round")
-        elif kind == "settings":
-            self.create_oval(13, 11, 31, 29, outline=colour, width=width)
-            self.create_oval(19, 17, 25, 23, outline=colour, width=width)
-        elif kind == "help":
-            self.create_oval(12, 10, 32, 30, outline=colour, width=width)
-            self.create_text(22, 21, text="?", fill=colour, font=(FONT, 9, "bold"))
-        elif kind == "tray":
-            self.create_rectangle(11, 13, 33, 27, outline=colour, width=width)
-            self.create_line(11, 20, 33, 20, fill=colour, width=width)
-        elif kind == "exit":
-            self.create_arc(13, 11, 31, 29, start=300, extent=300, style="arc", outline=colour, width=width)
-            self.create_line(22, 8, 22, 18, fill=colour, width=width, capstyle="round")
-
-
-class SearchBox(tk.Frame):
-    """An input with a quiet placeholder, so an empty field still says what it does."""
-
-    def __init__(
-        self,
-        parent: tk.Misc,
-        variable: tk.StringVar,
-        placeholder: str = "Search games",
-        width: int = 22,
-    ) -> None:
-        super().__init__(parent, bg=BG)
-        self.entry = make_entry(self, variable)
-        self.entry.configure(width=width)
-        self.entry.pack(fill="x", ipady=3)
-        self.hint = tk.Label(
-            self,
-            text=placeholder,
-            bg=CARD_ALT,
-            fg=FAINT,
-            font=(FONT, 10),
-            cursor="xterm",
-        )
-        self.hint.bind("<Button-1>", lambda _event: self.entry.focus_set())
-        self.entry.bind("<FocusIn>", self._refresh)
-        self.entry.bind("<FocusOut>", self._refresh)
-        variable.trace_add("write", lambda *_args: self._refresh())
-        self._refresh()
-
-    def _refresh(self, _event: object = None) -> None:
-        if self.entry.get():
-            self.hint.place_forget()
+            fill = theme.mix(SIDEBAR, CARD_ALT, 0.65)
+            draw_round_rect(self, 0, 0, width, height, theme.px(9), fill, fill)
+        if self.danger:
+            if self.active or self.hovering:
+                fg = RED
+                icon_fg = RED
+            else:
+                fg = MUTED
+                icon_fg = FAINT
+        elif self.active:
+            fg = TEXT
+            icon_fg = ACCENT_TEXT
         else:
-            self.hint.place(x=9, rely=0.5, anchor="w")
-
-
-class LogoMark(tk.Canvas):
-    """The app mark: two bars that swap, one save between two devices."""
-
-    def __init__(self, parent: tk.Misc, size: int = 30, bg: str = BG) -> None:
-        super().__init__(parent, width=size, height=size, bg=bg, highlightthickness=0, bd=0)
-        radius = size * 0.24
-        points = [
-            radius, 0, size - radius, 0, size, radius,
-            size, size - radius, size - radius, size, radius, size,
-            0, size - radius, 0, radius,
-        ]
-        self.create_polygon(points, fill=ACCENT, outline="")
-        bar = size * 0.15
-        length = size * 0.50
-        head = size * 0.15
-        left = (size - length) / 2
-        right = left + length
-        top = size * 0.32
-        bottom = size * 0.68
-        self.create_rectangle(left, top - bar / 2, right - head * 0.9, top + bar / 2, fill="#ffffff", outline="")
-        self.create_polygon(
-            (right, top),
-            (right - head, top - bar * 0.8),
-            (right - head, top + bar * 0.8),
-            fill="#ffffff",
-            outline="",
+            fg = SECONDARY if self.hovering else MUTED
+            icon_fg = MUTED
+        x = theme.px(12)
+        char = icons.glyph(self.icon_name) if icons.available() else ""
+        if char:
+            self.create_text(
+                x,
+                height / 2,
+                text=char,
+                fill=icon_fg,
+                font=theme.icon(11),
+                anchor="w",
+            )
+            x += theme.px(22) + theme.px(10)
+        self.create_text(
+            x,
+            height / 2,
+            text=self.text,
+            fill=fg,
+            font=theme.font(10, "bold" if self.active else "normal"),
+            anchor="w",
         )
-        self.create_rectangle(left + head * 0.9, bottom - bar / 2, right, bottom + bar / 2, fill="#ffffff", outline="")
-        self.create_polygon(
-            (left, bottom),
-            (left + head, bottom - bar * 0.8),
-            (left + head, bottom + bar * 0.8),
-            fill="#ffffff",
-            outline="",
+        if self.focused:
+            draw_round_rect(
+                self, 1, 1, width - 1, height - 1, theme.px(9), "",
+                ACCENT, max(1, theme.px(1)),
+            )
+
+
+_BRAND_CACHE: dict[int, object] = {}
+
+
+def _brand_image(side: int) -> object | None:
+    """The same tile as the app icon, fitted for the sidebar."""
+    cached = _BRAND_CACHE.get(side)
+    if cached is not None:
+        return cached
+    if Image is None or ImageOps is None or ImageTk is None:
+        return None
+    path = theme.asset("switchsync.png")
+    if path is None:
+        return None
+    try:
+        with Image.open(path) as source:
+            fitted = ImageOps.fit(
+                source.convert("RGBA"), (side, side), Image.LANCZOS
+            )
+        photo = ImageTk.PhotoImage(fitted)
+    except Exception:
+        return None
+    _BRAND_CACHE[side] = photo
+    return photo
+
+
+class BrandMark(tk.Canvas):
+    """The app mark: the icon tile, vector-drawn if the asset is missing."""
+
+    def __init__(self, parent: tk.Misc, size: int = 34, bg: str = SIDEBAR) -> None:
+        side = theme.px(size)
+        super().__init__(
+            parent, width=side, height=side, bg=bg,
+            highlightthickness=0, bd=0, takefocus=False,
+        )
+        image = _brand_image(side)
+        if image is not None:
+            self._photo = image
+            self.create_image(side / 2, side / 2, image=image)
+            return
+
+        draw_round_rect(
+            self, 0, 0, side, side, side * 0.228, ACCENT_SOFT, "#33407A",
+            max(1, theme.px(1)),
+        )
+        centre = side / 2
+        rx = side * 0.192
+        ry = side * 0.162
+        coords: list[float] = []
+        upper_y = centre - ry
+        lower_y = centre + ry
+        for index in range(49):
+            angle = math.radians(-68.0 - 196.0 * index / 48)
+            coords.extend(
+                (centre + rx * math.cos(angle), upper_y + ry * math.sin(angle))
+            )
+        for index in range(49):
+            angle = math.radians(-90.0 + 196.0 * index / 48)
+            coords.extend(
+                (centre + rx * math.cos(angle), lower_y + ry * math.sin(angle))
+            )
+        self.create_line(
+            *coords,
+            fill=ACCENT_TEXT,
+            width=max(2, int(side * 0.112)),
+            capstyle="round",
+            joinstyle="round",
         )
 
 
-# ------------------------------------------------------------------------ app
+# ------------------------------------------------------------------------- app
 
 
 class SwitchSyncApp:
@@ -567,9 +469,9 @@ class SwitchSyncApp:
         self.games_filter = "all"
         self.log_content = ""
         self.pages: dict[str, tk.Frame] = {}
-        self.nav_buttons: dict[str, tk.Frame] = {}
-        self.nav_icons: dict[str, tk.Label] = {}
-        self.filter_buttons: dict[str, tk.Button] = {}
+        self.nav_items: dict[str, NavItem] = {}
+        self.filter_buttons: dict[str, Button] = {}
+        self.chips: dict[str, Pill] = {}
         self.backup_rows: list[str] = []
         self.tray_icon = None
         self._saved_geometry: str | None = None
@@ -579,7 +481,10 @@ class SwitchSyncApp:
         self._icons: dict[str, object] = {}
         self._art_queue: queue.Queue = queue.Queue()
         self._artwork_running = False
+        self._brand_photo: object = None
 
+        theme.init(self.root)
+        self.toasts = ToastManager(self.root)
         self._configure_window()
         self._build_styles()
         self._build_shell()
@@ -603,15 +508,22 @@ class SwitchSyncApp:
 
     def _configure_window(self) -> None:
         self.root.title(f"SwitchSync {__version__}")
-        self.root.geometry("1240x820")
-        self.root.minsize(1060, 700)
         self.root.configure(bg=BG)
-        self.root.update_idletasks()
-        width = self.root.winfo_width()
-        height = self.root.winfo_height()
-        x = (self.root.winfo_screenwidth() // 2) - (width // 2)
-        y = (self.root.winfo_screenheight() // 2) - (height // 2)
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        # Scaled geometry can be larger than a 1080p screen at 150% or 200%.
+        # Fit the first window, and the resize floor, inside the display.
+        width = min(theme.px(1320), max(880, screen_w - theme.px(48)))
+        height = min(theme.px(860), max(620, screen_h - theme.px(88)))
+        x = max(0, (screen_w - width) // 2)
+        y = max(0, (screen_h - height) // 2)
         self.root.geometry(f"{width}x{height}+{x}+{y}")
+        self.root.minsize(
+            min(theme.px(960), width),
+            min(theme.px(620), height),
+        )
+        self.root.update_idletasks()
+        _dark_titlebar(self.root)
         candidates = [
             Path(getattr(sys, "_MEIPASS", "")) / "switchsync.ico",
             Path(__file__).resolve().parent.parent / "assets" / "switchsync.ico",
@@ -631,140 +543,219 @@ class SwitchSyncApp:
         except tk.TclError:
             pass
         style.configure(
-            "Treeview",
+            "Backups.Treeview",
             background=CARD,
             fieldbackground=CARD,
-            foreground=TEXT,
-            rowheight=32,
+            foreground=SECONDARY,
+            rowheight=theme.px(36),
             borderwidth=0,
-            font=(FONT, 9),
+            font=theme.font(9.5),
         )
         style.configure(
-            "Treeview.Heading",
-            background=CARD_ALT,
+            "Backups.Treeview.Heading",
+            background=CARD,
             foreground=MUTED,
             relief="flat",
             borderwidth=0,
-            font=(FONT, 8, "bold"),
-            padding=(8, 8),
+            font=theme.font(8.5, "bold"),
+            padding=(theme.px(10), theme.px(10)),
         )
         style.map(
-            "Treeview",
+            "Backups.Treeview",
             background=[("selected", ACCENT_SOFT)],
-            foreground=[("selected", ACCENT_DARK)],
+            foreground=[("selected", TEXT)],
         )
-        style.map("Treeview.Heading", background=[("active", "#242a34")])
-        style.configure(
-            "TScrollbar",
-            background=BORDER,
-            troughcolor=CARD,
-            bordercolor=CARD,
-            arrowcolor=MUTED,
-            borderwidth=0,
-        )
-        style.map("TScrollbar", background=[("active", FAINT)])
-        style.configure("TCheckbutton", background=CARD, foreground=TEXT, font=(FONT, 10))
         style.map(
-            "TCheckbutton",
-            background=[("active", CARD)],
-            foreground=[("disabled", FAINT)],
+            "Backups.Treeview.Heading",
+            background=[("active", CARD_ALT)],
         )
+        style.layout("Backups.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        for name in ("Thin.Vertical.TScrollbar", "Thin.Horizontal.TScrollbar"):
+            style.configure(
+                name,
+                gripcount=0,
+                background=BORDER,
+                darkcolor=BG_SOFT,
+                lightcolor=BG_SOFT,
+                troughcolor=BG_SOFT,
+                bordercolor=BG_SOFT,
+                arrowcolor=MUTED,
+                borderwidth=0,
+                arrowsize=theme.px(10),
+            )
+            style.map(
+                name,
+                background=[("active", BORDER_STRONG), ("!active", BORDER)],
+                arrowcolor=[("active", TEXT)],
+            )
         style.configure(
-            "Busy.Horizontal.TProgressbar",
-            troughcolor=BG,
-            bordercolor=BG,
-            background=ACCENT,
-            thickness=2,
+            "Thin.Vertical.TScrollbar",
+            width=theme.px(9),
         )
 
     def _build_shell(self) -> None:
-        outer = tk.Frame(self.root, bg=BG)
-        outer.pack(fill="both", expand=True)
-        self._build_topbar(outer)
-
-        body = tk.Frame(outer, bg=BG)
+        body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True)
-        self._build_rail(body)
+        self._build_sidebar(body)
 
-        right = tk.Frame(body, bg=BG)
-        right.pack(side="left", fill="both", expand=True)
-        # The busy bar appears only while a task runs, so an idle window never
-        # shows a stray coloured strip.
-        self.progress = ttk.Progressbar(
-            right, style="Busy.Horizontal.TProgressbar", mode="indeterminate", length=120
-        )
-        self.content = tk.Frame(right, bg=BG)
-        self.content.pack(side="top", fill="both", expand=True)
+        hairline = tk.Frame(body, bg=BORDER, width=max(1, theme.px(1)))
+        hairline.pack(side="left", fill="y")
+        hairline.pack_propagate(False)
 
-        footer = tk.Frame(right, bg=BG, highlightthickness=1, highlightbackground=BORDER)
+        main = tk.Frame(body, bg=BG_SOFT)
+        main.pack(side="left", fill="both", expand=True)
+        self._build_topbar(main)
+
+        self.busy_bar = BusyBar(main, bg=BG_SOFT)
+        self.content = tk.Frame(main, bg=BG_SOFT)
+        self.content.pack(fill="both", expand=True)
+
+        footer = tk.Frame(main, bg=BG_SOFT)
         footer.pack(side="bottom", fill="x")
-        self.status_bar = _label(footer, "Ready.", size=9, color=MUTED, bg=BG)
-        self.status_bar.pack(side="left", fill="x", expand=True, padx=SPACE_XL, pady=7)
-        hint = (
-            "Close (X) hides to the tray."
-            if _TRAY_AVAILABLE
-            else "Install pystray to hide to the tray."
+        tk.Frame(footer, bg=BORDER, height=max(1, theme.px(1))).pack(fill="x")
+        row = tk.Frame(footer, bg=BG_SOFT)
+        row.pack(fill="x", padx=theme.px(SPACE_XL), pady=theme.px(7))
+        self.status_bar = _label(
+            row, "Ready.", size=9, color=MUTED, bg=BG_SOFT
         )
-        _label(footer, hint, size=8, color=FAINT, bg=BG).pack(
-            side="right", padx=SPACE_XL, pady=7
-        )
+        self.status_bar.pack(side="left", fill="x", expand=True)
+        _label(
+            row,
+            "Close hides to the tray · Exit from the sidebar",
+            size=8.5,
+            color=FAINT,
+            bg=BG_SOFT,
+        ).pack(side="right")
 
-    def _build_topbar(self, parent: tk.Misc) -> None:
-        bar = tk.Frame(parent, bg=BG, height=58, highlightthickness=1, highlightbackground=BORDER)
-        bar.pack(fill="x")
-        bar.pack_propagate(False)
-        LogoMark(bar, 30, BG).pack(side="left", padx=(SPACE_XL, SPACE_MD), pady=SPACE_MD)
-        _label(bar, "SwitchSync", size=13, bold=True, color=TEXT, bg=BG).pack(side="left")
-        _label(bar, f"v{__version__}", size=8, color=FAINT, bg=BG).pack(
-            side="left", padx=(SPACE_SM, 0)
-        )
-
-        # Three live states, one shape: a coloured dot and a quiet word.
-        self.chips: dict[str, tuple[tk.Label, tk.Label]] = {}
-        for index, key in enumerate(("tray", "icloud", "ryujinx", "watcher")):
-            holder = tk.Frame(bar, bg=BG)
-            holder.pack(side="right", padx=(SPACE_MD, SPACE_XL if index == 0 else 0))
-            dot = tk.Label(holder, text="●", bg=BG, fg=FAINT, font=(FONT, 7))
-            dot.pack(side="left", padx=(0, 5))
-            text = tk.Label(holder, text="", bg=BG, fg=MUTED, font=(FONT, 8))
-            text.pack(side="left")
-            self.chips[key] = (dot, text)
-
-    def _build_rail(self, parent: tk.Misc) -> None:
-        rail = tk.Frame(parent, bg=SIDEBAR, width=60)
+    def _build_sidebar(self, parent: tk.Misc) -> None:
+        rail = tk.Frame(parent, bg=SIDEBAR, width=theme.px(SIDEBAR_WIDTH))
         rail.pack(side="left", fill="y")
         rail.pack_propagate(False)
 
-        for key, label, _icon in PAGES:
-            button = RailButton(
-                rail,
-                key,
-                lambda name=key: self.show_page(name),
-                hint=self._hover_hint,
-                label=label,
-            )
-            button.pack(pady=2)
-            self.nav_buttons[key] = button  # type: ignore[assignment]
+        brand = tk.Frame(rail, bg=SIDEBAR)
+        brand.pack(fill="x", padx=theme.px(SPACE_LG), pady=(theme.px(18), theme.px(20)))
+        BrandMark(brand, 34, SIDEBAR).pack(side="left")
+        words = tk.Frame(brand, bg=SIDEBAR)
+        words.pack(side="left", padx=(theme.px(10), 0))
+        _label(
+            words, "SwitchSync", size=12.5, bold=True, color=TEXT, bg=SIDEBAR,
+            display=True,
+        ).pack(anchor="w")
+        _label(
+            words, f"Version {__version__}", size=8.5, color=FAINT, bg=SIDEBAR
+        ).pack(anchor="w", pady=(theme.px(1), 0))
+
+        nav = tk.Frame(rail, bg=SIDEBAR)
+        nav.pack(fill="x", padx=theme.px(SPACE_MD))
+        _label(
+            nav, "WORKSPACE", size=7.5, bold=True, color=FAINT, bg=SIDEBAR
+        ).pack(anchor="w", padx=theme.px(SPACE_SM), pady=(0, theme.px(6)))
+        for key, text, icon in PAGES[:4]:
+            item = NavItem(nav, icon, text, lambda name=key: self.show_page(name))
+            item.pack(fill="x", pady=theme.px(1))
+            self.nav_items[key] = item
+
+        gap = tk.Frame(nav, bg=SIDEBAR, height=theme.px(14))
+        gap.pack(fill="x")
+        gap.pack_propagate(False)
+        _label(
+            nav, "SYSTEM", size=7.5, bold=True, color=FAINT, bg=SIDEBAR
+        ).pack(anchor="w", padx=theme.px(SPACE_SM), pady=(0, theme.px(6)))
+        for key, text, icon in PAGES[4:]:
+            item = NavItem(nav, icon, text, lambda name=key: self.show_page(name))
+            item.pack(fill="x", pady=theme.px(1))
+            self.nav_items[key] = item
 
         bottom = tk.Frame(rail, bg=SIDEBAR)
-        bottom.pack(side="bottom", fill="x", pady=SPACE_MD)
-        RailButton(
-            bottom,
-            "tray",
-            self._hide_or_minimize,
-            hint=self._hover_hint,
-            label="Hide to tray",
-        ).pack(pady=2)
-        RailButton(
-            bottom,
-            "exit",
-            self._exit_app,
-            hint=self._hover_hint,
-            label="Exit SwitchSync",
-        ).pack(pady=2)
+        bottom.pack(side="bottom", fill="x", padx=theme.px(SPACE_MD), pady=theme.px(SPACE_MD))
 
-    def _hover_hint(self, text: str) -> None:
-        self._set_status(text)
+        status = tk.Frame(bottom, bg=SIDEBAR)
+        status.pack(fill="x", padx=theme.px(SPACE_SM), pady=(0, theme.px(10)))
+        self.side_dot = tk.Label(
+            status, text="●", bg=SIDEBAR, fg=FAINT, font=theme.font(7)
+        )
+        self.side_dot.pack(side="left", anchor="n", pady=theme.px(3))
+        side_words = tk.Frame(status, bg=SIDEBAR)
+        side_words.pack(side="left", padx=(theme.px(7), 0), fill="x", expand=True)
+        self.side_state = _label(
+            side_words, "Background sync", size=9, bold=True, color=SECONDARY,
+            bg=SIDEBAR,
+        )
+        self.side_state.pack(anchor="w")
+        self.side_sub = _label(
+            side_words, "Checking…", size=8, color=FAINT, bg=SIDEBAR
+        )
+        self.side_sub.pack(anchor="w")
+
+        hline(bottom, bg=theme.mix(SIDEBAR, BORDER, 0.7))
+
+        NavItem(
+            bottom, "panel-left-close", "Hide to tray", self._hide_or_minimize
+        ).pack(fill="x", pady=theme.px(1))
+        NavItem(
+            bottom, "power", "Exit SwitchSync", self._exit_app, danger=True
+        ).pack(fill="x", pady=theme.px(1))
+
+    def _build_topbar(self, parent: tk.Misc) -> None:
+        bar = tk.Frame(parent, bg=BG_SOFT, height=theme.px(58))
+        bar.pack(fill="x")
+        bar.pack_propagate(False)
+        left = tk.Frame(bar, bg=BG_SOFT)
+        left.pack(side="left", fill="x", expand=True, padx=(theme.px(SPACE_XL), 0))
+        self.topbar_icon = tk.Label(
+            left, text="", bg=BG_SOFT, fg=ACCENT_TEXT, font=theme.icon(13)
+        )
+        self.topbar_icon.pack(side="left", padx=(0, theme.px(9)))
+        self.topbar_title = _label(
+            left, "Home", size=12, bold=True, color=TEXT, bg=BG_SOFT
+        )
+        self.topbar_title.pack(side="left")
+        self.topbar_note = _label(
+            left, "", size=8.5, color=FAINT, bg=BG_SOFT
+        )
+        self.topbar_note.pack(side="left", padx=(theme.px(10), 0))
+
+        right = tk.Frame(bar, bg=BG_SOFT)
+        right.pack(side="right", padx=(0, theme.px(SPACE_XL)))
+        for key in ("icloud", "ryujinx", "watcher"):
+            pill = Pill(
+                right,
+                "",
+                fg=SECONDARY,
+                fill=CARD,
+                border=BORDER,
+                dot=FAINT,
+                size=8.5,
+                height=24,
+                bg=BG_SOFT,
+            )
+            pill.pack(side="left", padx=(theme.px(6), 0))
+            self.chips[key] = pill
+
+        tk.Frame(parent, bg=BORDER, height=max(1, theme.px(1))).pack(fill="x")
+
+    def _page_header(
+        self,
+        parent: tk.Misc,
+        title: str,
+        subtitle: str,
+        actions: Callable[[tk.Frame], None] | None = None,
+    ) -> tk.Frame:
+        header = tk.Frame(parent, bg=BG_SOFT)
+        left = tk.Frame(header, bg=BG_SOFT)
+        left.pack(side="left", fill="x", expand=True)
+        _label(
+            left, title, size=22, bold=True, color=TEXT, bg=BG_SOFT,
+            display=True,
+        ).pack(anchor="w")
+        _label(
+            left, subtitle, size=10, color=MUTED, bg=BG_SOFT, wrap=760
+        ).pack(anchor="w", pady=(theme.px(2), 0))
+        if actions is not None:
+            holder = tk.Frame(header, bg=BG_SOFT)
+            holder.pack(side="right", padx=(theme.px(16), 0))
+            actions(holder)
+        return header
 
     def show_page(self, name: str) -> None:
         if name not in self.pages:
@@ -775,8 +766,16 @@ class SwitchSyncApp:
                 page.pack(fill="both", expand=True)
             else:
                 page.pack_forget()
-        for key, _label_text, _icon in PAGES:
-            self.nav_buttons[key].set_active(key == name)  # type: ignore[attr-defined]
+        for key, _text, icon in PAGES:
+            item = self.nav_items.get(key)
+            if item is not None:
+                item.set_active(key == name)
+        if icons.available():
+            self.topbar_icon.configure(text=icons.glyph(icon_for_page(name)))
+        self.topbar_title.configure(
+            text=dict((key, text) for key, text, _icon in PAGES).get(name, name)
+        )
+        self.topbar_note.configure(text=PAGE_BLURB.get(name, ""))
         if name == "backups":
             self.refresh_backups()
         elif name == "activity":
@@ -786,14 +785,6 @@ class SwitchSyncApp:
             self._refresh_startup_status()
         elif name in {"home", "library"}:
             self._update_detail()
-
-    def _page_header(self, parent: tk.Misc, title: str, subtitle: str) -> tk.Frame:
-        header = tk.Frame(parent, bg=BG)
-        _label(header, title, size=19, bold=True, color=TEXT, bg=BG).pack(anchor="w")
-        _label(header, subtitle, size=10, color=MUTED, bg=BG, wraplength=920).pack(
-            anchor="w", pady=(1, 0)
-        )
-        return header
 
     def _set_status(self, message: str) -> None:
         self.status_bar.configure(text=message)
@@ -808,12 +799,7 @@ class SwitchSyncApp:
         quiet: bool = False,
         force: bool = False,
     ) -> None:
-        """Run a task off the UI thread.
-
-        ``force`` starts the task even when another one is running, and leaves
-        the shared busy bar alone. Service actions use it, so Start, Stop and a
-        folder scan can never block each other.
-        """
+        """Run a task off the UI thread, with one shared busy indicator."""
         if self.busy_label is not None and not force:
             if not quiet:
                 self._set_status(f"Please wait - {self.busy_label} is still running.")
@@ -825,8 +811,8 @@ class SwitchSyncApp:
             except Exception:
                 pass
             try:
-                self.progress.pack(side="top", fill="x", before=self.content)
-                self.progress.start(12)
+                self.busy_bar.pack(side="top", fill="x", before=self.content)
+                self.busy_bar.start()
             except Exception:
                 pass
             if not quiet:
@@ -849,8 +835,8 @@ class SwitchSyncApp:
         except Exception:
             pass
         try:
-            self.progress.stop()
-            self.progress.pack_forget()
+            self.busy_bar.stop()
+            self.busy_bar.pack_forget()
         except Exception:
             pass
 
@@ -862,13 +848,13 @@ class SwitchSyncApp:
                     self._busy_done()
                 if error is not None:
                     self._set_status(f"{label} failed: {error}")
-                    messagebox.showerror("SwitchSync", f"{label} failed.\n\n{error}")
+                    dialogs.showerror("SwitchSync", f"{label} failed.\n\n{error}")
                 elif on_done is not None:
                     try:
                         on_done(result)
                     except Exception as exc:
                         self._set_status(f"{label} failed: {exc}")
-                        messagebox.showerror("SwitchSync", f"{label} failed.\n\n{exc}")
+                        dialogs.showerror("SwitchSync", f"{label} failed.\n\n{exc}")
                 else:
                     self._set_status(f"{label} finished.")
                     self._toast(f"{label} finished.")
@@ -879,148 +865,348 @@ class SwitchSyncApp:
     # ------------------------------------------------------------------- home
 
     def _build_home(self) -> None:
-        page = tk.Frame(self.content, bg=BG)
+        page = tk.Frame(self.content, bg=BG_SOFT)
         self.pages["home"] = page
-        page.grid_columnconfigure(0, weight=1)
-        page.grid_rowconfigure(3, weight=1)
+        scroll = ScrollArea(page, bg=BG_SOFT)
+        scroll.pack(fill="both", expand=True)
+        body = scroll.inner
+        self.home_scroll = scroll
 
         header = self._page_header(
-            page,
+            body,
             "Home",
             "One save, two devices. SwitchSync keeps them together.",
         )
-        header.grid(row=0, column=0, sticky="ew", padx=SPACE_XL, pady=(SPACE_XL, SPACE_MD))
+        header.pack(
+            fill="x", padx=theme.px(SPACE_XL),
+            pady=(theme.px(SPACE_XL), theme.px(SPACE_MD)),
+        )
 
-        self.banner = tk.Frame(page, bg=RED_BG)
-        self.banner.grid(row=1, column=0, sticky="ew", padx=SPACE_XL, pady=(0, SPACE_MD))
-        self.banner_label = _label(self.banner, "", size=9, color=RED, bg=RED_BG, wraplength=900)
-        self.banner_label.pack(fill="x", padx=SPACE_LG, pady=9)
-        self.banner.grid_remove()
+        self.banner = tk.Frame(body, bg=RED_SOFT)
+        self.banner.pack(
+            fill="x", padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_MD))
+        )
+        banner_row = tk.Frame(self.banner, bg=RED_SOFT)
+        banner_row.pack(fill="x", padx=theme.px(SPACE_LG), pady=theme.px(10))
+        tk.Label(
+            banner_row,
+            text=icons.glyph("triangle-alert") if icons.available() else "",
+            bg=RED_SOFT, fg=RED, font=theme.icon(12),
+        ).pack(side="left", padx=(0, theme.px(8)))
+        self.banner_label = _label(
+            banner_row, "", size=9.5, color=RED, bg=RED_SOFT, wrap=900
+        )
+        self.banner_label.pack(side="left", fill="x", expand=True)
+        self.banner.pack_forget()
 
-        self.home_body = tk.Frame(page, bg=BG)
-        self.home_body.grid(row=2, column=0, sticky="nsew", padx=SPACE_XL)
+        self.home_body = tk.Frame(body, bg=BG_SOFT)
+        self.home_body.pack(fill="x", padx=theme.px(SPACE_XL))
         self.home_body.grid_columnconfigure(0, weight=3)
-        self.home_body.grid_columnconfigure(1, weight=2, minsize=320)
+        self.home_body.grid_columnconfigure(1, weight=2)
+        self._home_mode = ""
+        self.home_body.bind(
+            "<Configure>",
+            lambda event: self._reflow_home(event.width),
+            add="+",
+        )
 
         # -- selected game
-        self.hero_card, hero = card(self.home_body, padding=SPACE_LG)
-        self.hero_card.grid(row=0, column=0, sticky="nsew", padx=(0, SPACE_MD))
-        _eyebrow(hero, "Selected game").pack(anchor="w")
+        self.hero_card = Card(
+            self.home_body,
+            fill=CARD,
+            border=BORDER,
+            radius=theme.RADIUS_LG,
+            padding=SPACE_LG,
+            bg=BG_SOFT,
+        )
+        self.hero_card.grid(
+            row=0, column=0, sticky="nsew", padx=(0, theme.px(SPACE_MD))
+        )
+        hero = self.hero_card.body
+        head = tk.Frame(hero, bg=CARD)
+        head.pack(fill="x")
+        _label(
+            head, "SELECTED GAME", size=7.5, bold=True, color=FAINT, bg=CARD
+        ).pack(side="left")
+        self.hero_pill = Pill(
+            head, "-", fg=MUTED, fill=CARD_ALT, dot="", size=8.5, height=22, bg=CARD
+        )
+        self.hero_pill.pack(side="right")
 
         hero_row = tk.Frame(hero, bg=CARD)
-        hero_row.pack(fill="both", expand=True, pady=(SPACE_SM, 0))
+        hero_row.pack(fill="both", expand=True, pady=(theme.px(SPACE_MD), 0))
         self.hero_cover = tk.Label(
-            hero_row, bg=SLATE_BG, fg=FAINT, font=(FONT, 22, "bold"), width=10, height=10
+            hero_row,
+            bg=CARD_ALT,
+            fg=FAINT,
+            font=theme.font(22, "bold"),
+            width=10,
+            height=10,
         )
         self.hero_cover.pack(side="left", anchor="n")
         hero_info = tk.Frame(hero_row, bg=CARD)
-        hero_info.pack(side="left", fill="both", expand=True, padx=(SPACE_LG, 0))
+        hero_info.pack(
+            side="left", fill="both", expand=True, padx=(theme.px(SPACE_LG), 0)
+        )
 
         self.hero_icon = tk.Label(hero_info, bg=CARD)
         self.hero_icon.pack(anchor="w")
-        self.hero_name = _label(hero_info, "No game selected", size=16, bold=True, bg=CARD, wraplength=360)
-        self.hero_name.pack(anchor="w", pady=(SPACE_XS, 0))
-        self.hero_pill = _label(hero_info, "-", size=9, bold=True, color=MUTED, bg=SLATE_BG)
-        self.hero_pill.pack(anchor="w", pady=(SPACE_SM, SPACE_XS))
-        self.hero_meta = _label(hero_info, "", size=8, color=FAINT, bg=CARD, wraplength=360)
-        self.hero_meta.pack(anchor="w")
-        self.hero_text = _label(hero_info, "", size=9, color=MUTED, bg=CARD, wraplength=360)
-        self.hero_text.pack(anchor="w", pady=(SPACE_SM, 0), fill="x")
-        self.hero_paths = _label(hero_info, "", size=8, color=MUTED, bg=CARD, wraplength=360)
-        self.hero_paths.pack(anchor="w", pady=(SPACE_SM, 0))
+        self.hero_name = _label(
+            hero_info, "No game selected", size=16, bold=True, bg=CARD,
+            wrap=360, display=True,
+        )
+        self.hero_name.pack(anchor="w", pady=(theme.px(2), 0))
+        self.hero_meta = _label(
+            hero_info, "", size=8.5, color=FAINT, bg=CARD, wrap=360
+        )
+        self.hero_meta.pack(anchor="w", pady=(theme.px(4), 0))
+        self.hero_text = _label(
+            hero_info, "", size=9.5, color=SECONDARY, bg=CARD, wrap=360
+        )
+        self.hero_text.pack(anchor="w", pady=(theme.px(8), 0), fill="x")
+
+        gates = tk.Frame(hero_info, bg=CARD)
+        gates.pack(fill="x", pady=(theme.px(10), 0))
+        self.hero_cloud_icon, self.hero_cloud_text = self._device_line(
+            gates, "smartphone", "iCloud"
+        )
+        self.hero_pc_icon, self.hero_pc_text = self._device_line(
+            gates, "monitor", "Ryujinx"
+        )
+        self.hero_sync = _label(
+            hero_info, "", size=8.5, color=MUTED, bg=CARD, wrap=360
+        )
+        self.hero_sync.pack(anchor="w", pady=(theme.px(8), 0))
 
         hero_actions = tk.Frame(hero, bg=CARD)
-        hero_actions.pack(fill="x", pady=(SPACE_MD, 0))
-        self.btn_pull = make_button(hero_actions, "Get from iPhone", self.pull_selected, "primary")
+        hero_actions.pack(fill="x", pady=(theme.px(SPACE_LG), 0))
+        self.btn_pull = Button(
+            hero_actions, "Get from iPhone", self.pull_selected, "primary",
+            icon="cloud-download", height=36, bg=CARD,
+        )
         self.btn_pull.pack(side="left")
-        self.btn_push = make_button(hero_actions, "Send to iPhone", self.push_selected, "secondary")
-        self.btn_push.pack(side="left", padx=(SPACE_SM, 0))
-        self.btn_open_pc = make_button(hero_actions, "Open PC folder", self.open_selected_pc, "ghost")
+        self.btn_push = Button(
+            hero_actions, "Send to iPhone", self.push_selected, "secondary",
+            icon="cloud-upload", height=36, bg=CARD,
+        )
+        self.btn_push.pack(side="left", padx=(theme.px(SPACE_SM), 0))
+        self.btn_open_pc = Button(
+            hero_actions, "Open folders", self._open_selected_folders, "ghost",
+            icon="folder-open", height=36, bg=CARD,
+        )
         self.btn_open_pc.pack(side="right")
 
-        # -- controls
-        self.controls_card, controls = card(self.home_body, padding=SPACE_LG)
+        # -- live controls
+        self.controls_card = Card(
+            self.home_body,
+            fill=CARD,
+            border=BORDER,
+            radius=theme.RADIUS_LG,
+            padding=SPACE_LG,
+            bg=BG_SOFT,
+        )
         self.controls_card.grid(row=0, column=1, sticky="nsew")
-        _eyebrow(controls, "Sync controls").pack(anchor="w")
-        self.service_value = _label(controls, "Checking…", size=15, bold=True, bg=CARD)
-        self.service_value.pack(anchor="w", pady=(2, 0))
-        self.service_sub = _label(controls, "", size=8, color=MUTED, bg=CARD, wraplength=280)
-        self.service_sub.pack(anchor="w", pady=(0, SPACE_MD))
+        controls = self.controls_card.body
+        _label(
+            controls, "BACKGROUND SYNC", size=7.5, bold=True, color=FAINT, bg=CARD
+        ).pack(anchor="w")
+        self.service_value = _label(
+            controls, "Checking…", size=19, bold=True, bg=CARD, display=True
+        )
+        self.service_value.pack(anchor="w", pady=(theme.px(2), 0))
+        self.service_sub = _label(
+            controls, "", size=8.5, color=MUTED, bg=CARD, wrap=280
+        )
+        self.service_sub.pack(anchor="w", pady=(theme.px(1), theme.px(SPACE_MD)))
 
-        # Every row holds two buttons of the same width, so the edge lines up.
-        control_row = tk.Frame(controls, bg=CARD)
-        control_row.pack(fill="x")
-        self.btn_start = make_button(control_row, "Start sync", self.start_sync, "secondary")
-        self.btn_start.configure(width=12)
-        self.btn_start.pack(side="left")
-        self.btn_stop = make_button(control_row, "Stop", self.stop_sync, "secondary")
-        self.btn_stop.configure(width=12)
-        self.btn_stop.pack(side="left", padx=(SPACE_SM, 0))
+        hline(controls, bg=BORDER)
 
-        control_row2 = tk.Frame(controls, bg=CARD)
-        control_row2.pack(fill="x", pady=(SPACE_SM, 0))
-        self.btn_check = make_button(control_row2, "Check now", self.check_now, "secondary")
-        self.btn_check.configure(width=12)
-        self.btn_check.pack(side="left")
-        self.btn_sync = make_button(control_row2, "Sync now", self.sync_now, "primary")
-        self.btn_sync.configure(width=12)
-        self.btn_sync.pack(side="left", padx=(SPACE_SM, 0))
+        stats = tk.Frame(controls, bg=CARD)
+        stats.pack(fill="x", pady=theme.px(SPACE_MD))
+        self.stat_games = self._stat(stats, "Games found")
+        divider = tk.Frame(stats, bg=BORDER, width=max(1, theme.px(1)))
+        divider.pack(side="left", fill="y", padx=theme.px(SPACE_LG))
+        self.stat_paired = self._stat(stats, "On both devices")
 
-        control_row3 = tk.Frame(controls, bg=CARD)
-        control_row3.pack(fill="x", pady=(SPACE_SM, 0))
-        rescan = make_button(control_row3, "Rescan games", self.rescan_games, "secondary")
-        rescan.configure(width=12)
-        rescan.pack(side="left")
-        library = make_button(control_row3, "Library", lambda: self.show_page("library"), "flat")
-        library.configure(width=12)
-        library.pack(side="left", padx=(SPACE_SM, 0))
+        hline(controls, bg=BORDER)
+
+        self.btn_sync = Button(
+            controls, "Sync now", self.sync_now, "primary",
+            icon="refresh-cw", height=38, bg=CARD,
+        )
+        self.btn_sync.pack(fill="x", pady=(theme.px(SPACE_MD), 0))
+        self.btn_check = Button(
+            controls, "Check now", self.check_now, "secondary",
+            icon="scan-line", height=36, bg=CARD,
+        )
+        self.btn_check.pack(fill="x", pady=(theme.px(SPACE_SM), 0))
+
+        service_row = tk.Frame(controls, bg=CARD)
+        service_row.pack(fill="x", pady=(theme.px(SPACE_SM), 0))
+        self.btn_start = Button(
+            service_row, "Start sync", self.start_sync, "secondary",
+            icon="play", height=34, bg=CARD,
+        )
+        self.btn_start.pack(side="left", fill="x", expand=True)
+        self.btn_stop = Button(
+            service_row, "Stop", self.stop_sync, "secondary",
+            icon="circle-stop", height=34, bg=CARD,
+        )
+        self.btn_stop.pack(
+            side="left", fill="x", expand=True, padx=(theme.px(SPACE_SM), 0)
+        )
+        rescan = Button(
+            controls, "Rescan games", self.rescan_games, "ghost",
+            icon="rotate-ccw", height=34, bg=CARD,
+        )
+        rescan.pack(fill="x", pady=(theme.px(SPACE_SM), 0))
         _label(
             controls,
-            "Ryujinx must be closed to copy a save.",
-            size=8,
-            color=FAINT,
-            bg=CARD,
-            wraplength=280,
-        ).pack(anchor="w", pady=(SPACE_MD, 0))
+            "Ryujinx must be closed before a save is copied.",
+            size=8, color=FAINT, bg=CARD, wrap=280,
+        ).pack(anchor="w", pady=(theme.px(SPACE_MD), 0))
 
-        # -- activity
-        activity_card, activity = card(page, padding=SPACE_MD)
-        activity_card.grid(row=3, column=0, sticky="nsew", padx=SPACE_XL, pady=(SPACE_MD, SPACE_LG))
+        # -- latest activity
+        activity_card = Card(
+            body,
+            fill=CARD,
+            border=BORDER,
+            radius=theme.RADIUS_LG,
+            padding=SPACE_MD,
+            bg=BG_SOFT,
+        )
+        activity_card.pack(
+            fill="x", padx=theme.px(SPACE_XL),
+            pady=(theme.px(SPACE_MD), theme.px(SPACE_LG)),
+        )
+        activity = activity_card.body
         head = tk.Frame(activity, bg=CARD)
         head.pack(fill="x")
-        _label(head, "Latest activity", size=9, bold=True, bg=CARD).pack(side="left")
-        link = _label(head, "Open the full log →", size=8, color=ACCENT, bg=CARD)
-        link.configure(cursor="hand2", font=(FONT, 8, "underline"))
-        link.pack(side="right")
-        link.bind("<Button-1>", lambda _event: self.show_page("activity"))
+        _label(
+            head, "Latest activity", size=9.5, bold=True, color=TEXT, bg=CARD
+        ).pack(side="left")
+        LinkButton(
+            head, "Open Activity", lambda: self.show_page("activity"),
+            icon="arrow-right", bg=CARD,
+        ).pack(side="right")
         self.activity_text = tk.Text(
             activity,
-            height=3,
+            height=4,
             bg=CARD,
-            fg=MUTED,
+            fg=TERMINAL_FG,
             relief="flat",
             bd=0,
-            font=(MONO, 8),
+            font=theme.mono(8.5),
             wrap="none",
             cursor="arrow",
+            selectbackground=ACCENT_SOFT,
+            padx=0,
+            pady=theme.px(6),
         )
-        self.activity_text.pack(fill="both", expand=True, pady=(SPACE_XS, 0))
+        self.activity_text.pack(fill="both", expand=True)
         self.activity_text.configure(state="disabled")
+
+    def _reflow_home(self, width: int) -> None:
+        """Stack the two Home columns when the window cannot hold them."""
+        if not hasattr(self, "hero_card") or not hasattr(self, "controls_card"):
+            return
+        stacked = width < theme.px(820)
+        mode = "stacked" if stacked else "wide"
+        if mode == self._home_mode:
+            return
+        self._home_mode = mode
+        if stacked:
+            self.home_body.grid_columnconfigure(0, weight=1)
+            self.home_body.grid_columnconfigure(1, weight=0)
+            self.hero_card.grid_configure(
+                row=0, column=0, sticky="ew", padx=0,
+                pady=(0, theme.px(SPACE_MD)),
+            )
+            self.controls_card.grid_configure(
+                row=1, column=0, sticky="ew", padx=0, pady=0,
+            )
+        else:
+            self.home_body.grid_columnconfigure(0, weight=3)
+            self.home_body.grid_columnconfigure(1, weight=2)
+            self.hero_card.grid_configure(
+                row=0, column=0, sticky="nsew",
+                padx=(0, theme.px(SPACE_MD)), pady=0,
+            )
+            self.controls_card.grid_configure(
+                row=0, column=1, sticky="nsew", padx=0, pady=0,
+            )
+
+    @staticmethod
+    def _stat(parent: tk.Misc, caption: str) -> tk.Label:
+        holder = tk.Frame(parent, bg=CARD)
+        holder.pack(side="left", fill="x", expand=True)
+        value = _label(
+            holder, "–", size=16, bold=True, color=TEXT, bg=CARD, display=True
+        )
+        value.pack(anchor="w")
+        _label(holder, caption, size=8, color=MUTED, bg=CARD).pack(anchor="w")
+        return value
+
+    @staticmethod
+    def _device_line(
+        parent: tk.Misc, icon: str, caption: str
+    ) -> tuple[tk.Label, tk.Label]:
+        row = tk.Frame(parent, bg=CARD)
+        row.pack(fill="x", pady=(0, theme.px(5)))
+        icon_label = tk.Label(
+            row,
+            text=icons.glyph(icon) if icons.available() else "",
+            bg=CARD,
+            fg=FAINT,
+            font=theme.icon(9.5),
+        )
+        icon_label.pack(side="left", anchor="n", pady=theme.px(1))
+        words = tk.Frame(row, bg=CARD)
+        words.pack(side="left", fill="x", expand=True, padx=(theme.px(7), 0))
+        _label(words, caption, size=8.5, bold=True, color=SECONDARY, bg=CARD).pack(
+            anchor="w"
+        )
+        text = _label(words, "—", size=8, color=FAINT, bg=CARD, wrap=330)
+        text.pack(anchor="w")
+        return icon_label, text
 
     # ---------------------------------------------------------------- library
 
     def _build_library(self) -> None:
-        page = tk.Frame(self.content, bg=BG)
+        page = tk.Frame(self.content, bg=BG_SOFT)
         self.pages["library"] = page
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(2, weight=1)
 
-        header = self._page_header(page, "Library", "Every save SwitchSync found on this PC and in iCloud.")
-        header.grid(row=0, column=0, sticky="ew", padx=SPACE_XL, pady=(SPACE_XL, SPACE_MD))
+        self.var_games_filter = tk.StringVar()
 
-        controls = tk.Frame(page, bg=BG)
-        controls.grid(row=1, column=0, sticky="ew", padx=SPACE_XL, pady=(0, SPACE_MD))
-        chips = tk.Frame(controls, bg=BG)
+        def header_actions(holder: tk.Frame) -> None:
+            SearchField(
+                holder, self.var_games_filter, "Search a game", width=30, height=36
+            ).pack(side="left")
+            Button(
+                holder, "Rescan", self.rescan_games, "secondary",
+                icon="rotate-ccw", height=36, bg=BG_SOFT,
+            ).pack(side="left", padx=(theme.px(SPACE_SM), 0))
+
+        header = self._page_header(
+            page,
+            "Library",
+            "Every save SwitchSync found on this PC and in iCloud.",
+            header_actions,
+        )
+        header.grid(
+            row=0, column=0, sticky="ew",
+            padx=theme.px(SPACE_XL), pady=(theme.px(SPACE_XL), theme.px(SPACE_MD)),
+        )
+        self.var_games_filter.trace_add("write", lambda *_a: self._apply_games_filter())
+
+        toolbar = tk.Frame(page, bg=BG_SOFT)
+        toolbar.grid(
+            row=1, column=0, sticky="ew",
+            padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_MD)),
+        )
+        chips = tk.Frame(toolbar, bg=BG_SOFT)
         chips.pack(side="left")
         for key, text in (
             ("all", "All"),
@@ -1029,25 +1215,37 @@ class SwitchSyncApp:
             ("synced", "Synced"),
             ("unsynced", "Not synced"),
         ):
-            chip = make_button(chips, text, lambda name=key: self._set_games_filter(name), "chip")
-            chip.configure(padx=SPACE_MD, pady=4, font=(FONT, 8, "bold"))
-            chip.pack(side="left", padx=(0, SPACE_XS))
+            chip = Button(
+                chips, text, lambda name=key: self._set_games_filter(name),
+                "chip", height=28, size=8.5, radius=theme.RADIUS_XS, bg=BG_SOFT,
+            )
+            chip.pack(side="left", padx=(0, theme.px(SPACE_XS)))
             self.filter_buttons[key] = chip
+        self.games_filter_hint = _label(
+            toolbar, "", size=8.5, color=FAINT, bg=BG_SOFT
+        )
+        self.games_filter_hint.pack(side="right")
 
-        make_button(controls, "Rescan games", self.rescan_games, "secondary").pack(side="right")
-        self.games_filter_hint = _label(controls, "", size=8, color=FAINT, bg=BG)
-        self.games_filter_hint.pack(side="right", padx=(SPACE_SM, SPACE_MD))
-        self.var_games_filter = tk.StringVar()
-        self.var_games_filter.trace_add("write", lambda *_a: self._apply_games_filter())
-        SearchBox(controls, self.var_games_filter, "Search a game", width=20).pack(side="right")
-
-        body = tk.Frame(page, bg=BG)
-        body.grid(row=2, column=0, sticky="nsew", padx=SPACE_XL, pady=(0, SPACE_LG))
+        body = tk.Frame(page, bg=BG_SOFT)
+        body.grid(
+            row=2, column=0, sticky="nsew",
+            padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_LG)),
+        )
         body.grid_columnconfigure(0, weight=1)
         body.grid_rowconfigure(0, weight=1)
 
-        wall_card, wall = card(body, padding=SPACE_SM)
-        wall_card.grid(row=0, column=0, sticky="nsew", padx=(0, SPACE_MD))
+        wall_card = Card(
+            body,
+            fill=CARD,
+            border=BORDER,
+            radius=theme.RADIUS_LG,
+            padding=SPACE_SM,
+            bg=BG_SOFT,
+        )
+        wall_card.grid(
+            row=0, column=0, sticky="nsew", padx=(0, theme.px(SPACE_MD))
+        )
+        wall = wall_card.body
         self.games_grid = GameCardGrid(
             wall,
             self._select_game,
@@ -1057,64 +1255,101 @@ class SwitchSyncApp:
             subtitle_for=self._subtitle_for,
         )
         self.games_grid.pack(fill="both", expand=True)
-        self.games_empty = _label(
+        self.games_empty = EmptyState(
             wall,
-            "No games found yet. Open a game in Ryujinx or on the phone, then click Rescan games.",
-            size=9,
-            color=FAINT,
+            "library",
+            "No games yet",
+            "Open a game in Ryujinx or on the phone, then rescan.",
+            action_text="Rescan games",
+            action=self.rescan_games,
             bg=CARD,
-            justify="center",
-            wraplength=420,
         )
 
-        drawer_card, drawer = card(body, padding=SPACE_LG)
+        drawer_card = Card(
+            body,
+            fill=CARD,
+            border=BORDER,
+            radius=theme.RADIUS_LG,
+            padding=SPACE_LG,
+            bg=BG_SOFT,
+        )
         drawer_card.grid(row=0, column=1, sticky="nsew")
-        drawer.configure(width=310)
-        drawer_card.grid_propagate(False)
-        _eyebrow(drawer, "Details").pack(anchor="w")
-        self.drawer_cover = tk.Label(
-            drawer, bg=SLATE_BG, fg=FAINT, font=(FONT, 16, "bold"), width=10, height=8
-        )
-        self.drawer_cover.pack(anchor="w", pady=(SPACE_SM, SPACE_MD))
-        self.drawer_name = _label(drawer, "No game selected", size=13, bold=True, bg=CARD, wraplength=286)
-        self.drawer_name.pack(anchor="w")
-        self.drawer_pill = _label(drawer, "-", size=9, bold=True, color=MUTED, bg=SLATE_BG)
-        self.drawer_pill.pack(anchor="w", pady=(SPACE_SM, SPACE_XS))
-        self.drawer_meta = _label(drawer, "", size=8, color=FAINT, bg=CARD, wraplength=286)
-        self.drawer_meta.pack(anchor="w")
-        self.drawer_text = _label(drawer, "", size=9, color=MUTED, bg=CARD, wraplength=286)
-        self.drawer_text.pack(anchor="w", pady=(SPACE_SM, 0), fill="x")
-        self.drawer_icloud = _label(drawer, "", size=8, color=MUTED, bg=CARD, wraplength=286, anchor="w")
-        self.drawer_icloud.pack(anchor="w", pady=(SPACE_SM, 0), fill="x")
-        self.drawer_pc = _label(drawer, "", size=8, color=MUTED, bg=CARD, wraplength=286, anchor="w")
-        self.drawer_pc.pack(anchor="w", fill="x")
-        self.drawer_sync = _label(drawer, "", size=8, color=MUTED, bg=CARD, wraplength=286)
-        self.drawer_sync.pack(anchor="w", pady=(SPACE_SM, 0), fill="x")
+        drawer_card.configure(width=theme.px(304))
+        drawer_card.pack_propagate(False)
+        drawer = drawer_card.body
 
+        # Actions stay pinned; the details above them scroll on short screens.
         drawer_actions = tk.Frame(drawer, bg=CARD)
         drawer_actions.pack(fill="x", side="bottom")
-        self.drawer_pull = make_button(drawer_actions, "Get from iPhone", self.pull_selected, "primary")
+        self.drawer_pull = Button(
+            drawer_actions, "Get from iPhone", self.pull_selected, "primary",
+            icon="cloud-download", height=35, bg=CARD,
+        )
         self.drawer_pull.pack(fill="x")
-        self.drawer_push = make_button(drawer_actions, "Send to iPhone", self.push_selected, "secondary")
-        self.drawer_push.pack(fill="x", pady=(SPACE_SM, 0))
-        self.drawer_open = make_button(drawer_actions, "Open folders", self._open_selected_folders, "ghost")
-        self.drawer_open.pack(fill="x", pady=(SPACE_SM, 0))
+        self.drawer_push = Button(
+            drawer_actions, "Send to iPhone", self.push_selected, "secondary",
+            icon="cloud-upload", height=35, bg=CARD,
+        )
+        self.drawer_push.pack(fill="x", pady=(theme.px(SPACE_SM), 0))
+        self.drawer_open = Button(
+            drawer_actions, "Open folders", self._open_selected_folders, "ghost",
+            icon="folder-open", height=34, bg=CARD,
+        )
+        self.drawer_open.pack(fill="x", pady=(theme.px(SPACE_SM), 0))
+
+        detail_scroll = ScrollArea(drawer, bg=CARD)
+        detail_scroll.pack(fill="both", expand=True)
+        self.drawer_scroll = detail_scroll
+        detail = detail_scroll.inner
+
+        head = tk.Frame(detail, bg=CARD)
+        head.pack(fill="x")
+        _label(
+            head, "DETAILS", size=7.5, bold=True, color=FAINT, bg=CARD
+        ).pack(side="left")
+        self.drawer_pill = Pill(
+            head, "-", fg=MUTED, fill=CARD_ALT, dot="", size=8.5, height=22, bg=CARD
+        )
+        self.drawer_pill.pack(side="right")
+
+        self.drawer_cover = tk.Label(
+            detail, bg=CARD_ALT, fg=FAINT, font=theme.font(16, "bold"),
+            width=10, height=6,
+        )
+        self.drawer_cover.pack(pady=(theme.px(SPACE_MD), theme.px(SPACE_MD)))
+        self.drawer_name = _label(
+            detail, "No game selected", size=13, bold=True, bg=CARD,
+            wrap=268, display=True,
+        )
+        self.drawer_name.pack(anchor="w")
+        self.drawer_meta = _label(
+            detail, "", size=8.5, color=FAINT, bg=CARD, wrap=268
+        )
+        self.drawer_meta.pack(anchor="w", pady=(theme.px(3), 0))
+        self.drawer_text = _label(
+            detail, "", size=9, color=SECONDARY, bg=CARD, wrap=268
+        )
+        self.drawer_text.pack(anchor="w", pady=(theme.px(8), 0), fill="x")
+
+        gates = tk.Frame(detail, bg=CARD)
+        gates.pack(fill="x", pady=(theme.px(10), 0))
+        self.drawer_cloud_icon, self.drawer_cloud_text = self._device_line(
+            gates, "smartphone", "iCloud"
+        )
+        self.drawer_pc_icon, self.drawer_pc_text = self._device_line(
+            gates, "monitor", "Ryujinx"
+        )
+        self.drawer_sync = _label(
+            detail, "", size=8.5, color=MUTED, bg=CARD, wrap=268
+        )
+        self.drawer_sync.pack(anchor="w", pady=(theme.px(8), theme.px(SPACE_SM)))
+
         self._style_filter_buttons()
         self._detail_buttons(False)
 
     def _style_filter_buttons(self) -> None:
         for key, button in self.filter_buttons.items():
-            active = key == self.games_filter
-            normal = ACCENT_SOFT if active else CARD
-            hover = "#2b3358" if active else CARD_ALT
-            button.configure(
-                bg=normal,
-                fg=ACCENT_DARK if active else MUTED,
-                highlightbackground=ACCENT_SOFT if active else CARD,
-                activebackground=hover,
-            )
-            button._ss_normal = normal  # type: ignore[attr-defined]
-            button._ss_hover = hover  # type: ignore[attr-defined]
+            button.set_kind("chip-on" if key == self.games_filter else "chip")
 
     def _set_games_filter(self, kind: str) -> None:
         self.games_filter = kind
@@ -1122,7 +1357,11 @@ class SwitchSyncApp:
         self._fill_games()
 
     def _visible_games(self) -> list[GameStatus]:
-        needle = self.var_games_filter.get().strip().lower() if hasattr(self, "var_games_filter") else ""
+        needle = (
+            self.var_games_filter.get().strip().lower()
+            if hasattr(self, "var_games_filter")
+            else ""
+        )
         kind = getattr(self, "games_filter", "all")
         games: list[GameStatus] = []
         for game in self.snapshot.games:
@@ -1160,13 +1399,15 @@ class SwitchSyncApp:
         total = len(self.snapshot.games)
         if total:
             if needle or getattr(self, "games_filter", "all") != "all":
-                self.games_filter_hint.configure(text=f"{len(games)} of {total}")
+                self.games_filter_hint.configure(text=f"{len(games)} of {total} games")
             else:
-                self.games_filter_hint.configure(text=f"{total} game(s)")
+                self.games_filter_hint.configure(
+                    text=f"{total} game{'s' if total != 1 else ''}"
+                )
         else:
             self.games_filter_hint.configure(text="")
         if games:
-            self.games_empty.pack_forget()
+            self.games_empty.place_forget()
         else:
             if needle:
                 text = f"No game matches “{needle}”."
@@ -1174,11 +1415,11 @@ class SwitchSyncApp:
                 text = "No game matches this filter yet."
             else:
                 text = (
-                    "No games found yet. Open a game in Ryujinx or on the "
-                    "phone, then click Rescan games."
+                    "Open a game in Ryujinx or on the phone, then click "
+                    "Rescan games."
                 )
-            self.games_empty.configure(text=text)
-            self.games_empty.pack(fill="x", pady=SPACE_LG, before=self.games_grid)
+            self.games_empty.message.configure(text=text)
+            self.games_empty.place(relx=0.5, rely=0.45, anchor="center")
         self._update_detail()
 
     def _select_game(self, key: str) -> None:
@@ -1205,7 +1446,6 @@ class SwitchSyncApp:
             self._open_path(Path(path))
 
     def _detail_buttons(self, enabled: bool) -> None:
-        state = "normal" if enabled else "disabled"
         for button in (
             self.btn_pull,
             self.btn_push,
@@ -1214,50 +1454,48 @@ class SwitchSyncApp:
             self.drawer_push,
             self.drawer_open,
         ):
-            button.configure(state=state)
-            if getattr(button, "_ss_kind", "") == "primary":
-                background = ACCENT if enabled else CARD_ALT
-                button.configure(bg=background, fg="#ffffff" if enabled else FAINT)
-                button._ss_normal = background  # type: ignore[attr-defined]
-                button._ss_hover = ACCENT_DARK if enabled else CARD_ALT  # type: ignore[attr-defined]
+            button.set_enabled(enabled)
 
     def _update_detail(self) -> None:
         status = self._current_game()
         if status is None:
             self._fill_detail_empty()
             return
-        bg, fg, symbol = _status_look(status.state)
+        fill, fg, text = _status_look(status.state)
         name = status.game_name
-        meta = f"{status.title_id}  ·  {status.save_type} save  ·  index {status.save_index}"
+        meta = (
+            f"{status.title_id}   ·   {status.save_type} save   ·   "
+            f"index {status.save_index}"
+        )
         sync_line = (
-            f"Last synced {local_time(status.last_sync_utc)}  ·  {_human_direction(status.direction)}"
+            f"Last synced {local_time(status.last_sync_utc)}   ·   "
+            f"{_human_direction(status.direction)}"
             if status.last_sync_utc
             else "Not synced yet."
         )
+        cloud = f"{status.icloud_id or 'missing'}\n{_short_path(status.icloud_path, 42)}"
+        pc = f"{status.ryujinx_id or 'missing'}\n{_short_path(status.ryujinx_path, 42)}"
 
         self.hero_name.configure(text=name)
-        self.hero_pill.configure(text=f"{symbol}  {status.state}", bg=bg, fg=fg)
+        self.hero_pill.set(text, fg=fg, fill=fill, dot=fg)
         self.hero_meta.configure(text=meta)
         self.hero_text.configure(text=status.detail)
-        self.hero_paths.configure(
-            text=(
-                f"iCloud: {_short_path(status.icloud_path, 40)}\n"
-                f"PC: {_short_path(status.ryujinx_path, 40)}"
-            )
-        )
-        self._set_image(self.hero_cover, self._covers_large.get(name), 150, 225, name)
+        self.hero_cloud_text.configure(text=cloud)
+        self.hero_pc_text.configure(text=pc)
+        self.hero_cloud_icon.configure(fg=GREEN if status.icloud_path else FAINT)
+        self.hero_pc_icon.configure(fg=GREEN if status.ryujinx_path else FAINT)
+        self.hero_sync.configure(text=sync_line)
+        self._set_image(self.hero_cover, self._covers_large.get(name), 160, 240, name)
         self._set_image(self.hero_icon, self._icons.get(name), 28, 28, "")
 
         self.drawer_name.configure(text=name)
-        self.drawer_pill.configure(text=f"{symbol}  {status.state}", bg=bg, fg=fg)
+        self.drawer_pill.set(text, fg=fg, fill=fill, dot=fg)
         self.drawer_meta.configure(text=meta)
         self.drawer_text.configure(text=status.detail)
-        self.drawer_icloud.configure(
-            text=f"iCloud  ·  {status.icloud_id or 'missing'}\n{_short_path(status.icloud_path, 46)}"
-        )
-        self.drawer_pc.configure(
-            text=f"Ryujinx  ·  {status.ryujinx_id or 'missing'}\n{_short_path(status.ryujinx_path, 46)}"
-        )
+        self.drawer_cloud_text.configure(text=cloud)
+        self.drawer_pc_text.configure(text=pc)
+        self.drawer_cloud_icon.configure(fg=GREEN if status.icloud_path else FAINT)
+        self.drawer_pc_icon.configure(fg=GREEN if status.ryujinx_path else FAINT)
         self.drawer_sync.configure(text=sync_line)
         self._set_image(self.drawer_cover, self._covers.get(name), COVER_WIDTH, COVER_HEIGHT, name)
         self._detail_buttons(
@@ -1272,10 +1510,10 @@ class SwitchSyncApp:
         else:
             widget.configure(
                 image="",
-                text=_initials(name) if name else "?",
+                text=_initials(name) if name else "",
                 width=max(4, width // 12),
                 height=max(3, height // 26),
-                bg=SLATE_BG,
+                bg=CARD_ALT,
                 fg=FAINT,
             )
 
@@ -1283,16 +1521,22 @@ class SwitchSyncApp:
         for label in (self.hero_name, self.drawer_name):
             label.configure(text="No game selected")
         for pill in (self.hero_pill, self.drawer_pill):
-            pill.configure(text="-", bg=SLATE_BG, fg=MUTED)
+            pill.set("-", fg=MUTED, fill=CARD_ALT, dot="")
         self.hero_meta.configure(text="")
         self.hero_text.configure(text="Open the Library to choose a game.")
-        self.hero_paths.configure(text="")
+        self.hero_cloud_text.configure(text="—")
+        self.hero_pc_text.configure(text="—")
+        self.hero_cloud_icon.configure(fg=FAINT)
+        self.hero_pc_icon.configure(fg=FAINT)
+        self.hero_sync.configure(text="")
         self.drawer_meta.configure(text="")
         self.drawer_text.configure(text="")
-        self.drawer_icloud.configure(text="")
-        self.drawer_pc.configure(text="")
+        self.drawer_cloud_text.configure(text="—")
+        self.drawer_pc_text.configure(text="—")
+        self.drawer_cloud_icon.configure(fg=FAINT)
+        self.drawer_pc_icon.configure(fg=FAINT)
         self.drawer_sync.configure(text="")
-        self._set_image(self.hero_cover, None, 150, 225, "")
+        self._set_image(self.hero_cover, None, 160, 240, "")
         self._set_image(self.drawer_cover, None, COVER_WIDTH, COVER_HEIGHT, "")
         self.hero_icon.configure(image="", text="")
         self._detail_buttons(False)
@@ -1300,72 +1544,150 @@ class SwitchSyncApp:
     # ---------------------------------------------------------------- backups
 
     def _build_backups(self) -> None:
-        page = tk.Frame(self.content, bg=BG)
+        page = tk.Frame(self.content, bg=BG_SOFT)
         self.pages["backups"] = page
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(2, weight=1)
 
-        header = self._page_header(page, "Backups", "A save is copied here before it is replaced. Nothing is deleted.")
-        header.grid(row=0, column=0, sticky="ew", padx=SPACE_XL, pady=(SPACE_XL, SPACE_MD))
+        def header_actions(holder: tk.Frame) -> None:
+            Button(
+                holder, "Open folder", self.open_backups_folder, "secondary",
+                icon="folder-open", height=36, bg=BG_SOFT,
+            ).pack(side="left")
+            Button(
+                holder, "Refresh", self.refresh_backups, "ghost",
+                icon="refresh-cw", height=36, bg=BG_SOFT,
+            ).pack(side="left", padx=(theme.px(SPACE_SM), 0))
 
-        actions = tk.Frame(page, bg=BG)
-        actions.grid(row=1, column=0, sticky="ew", padx=SPACE_XL, pady=(0, SPACE_MD))
-        make_button(actions, "Open backups folder", self.open_backups_folder, "secondary").pack(side="left")
-        make_button(actions, "Refresh", self.refresh_backups, "ghost").pack(side="left", padx=(SPACE_SM, 0))
-        self.backups_note = _label(actions, "", size=9, color=MUTED, bg=BG)
-        self.backups_note.pack(side="right")
-
-        table_card, table_inner = card(page, padding=0)
-        table_card.grid(row=2, column=0, sticky="nsew", padx=SPACE_XL, pady=(0, SPACE_LG))
-        columns = ("when", "kind", "label", "path")
-        self.backups_tree = ttk.Treeview(table_inner, columns=columns, show="headings", selectmode="browse")
-        headings = {"when": "When", "kind": "Kind", "label": "Game or folder", "path": "Location"}
-        widths = {"when": 130, "kind": 110, "label": 230, "path": 380}
-        for column in columns:
-            self.backups_tree.heading(column, text=headings[column], anchor="w")
-            self.backups_tree.column(column, width=widths[column], minwidth=80, stretch=column == "path", anchor="w")
-        scroll = ttk.Scrollbar(table_inner, orient="vertical", command=self.backups_tree.yview)
-        self.backups_tree.configure(yscrollcommand=scroll.set)
-        self.backups_tree.pack(side="left", fill="both", expand=True, padx=(SPACE_MD, 0), pady=SPACE_MD)
-        scroll.pack(side="right", fill="y", padx=(0, SPACE_SM), pady=SPACE_MD)
-        self.backups_tree.bind("<Double-1>", lambda _event: self.open_selected_backup())
-        self.backups_empty = _label(
-            table_inner,
-            "No backups yet. A backup is made here before any save is replaced.",
-            size=9,
-            color=FAINT,
-            bg=CARD,
-            justify="center",
-            wraplength=420,
+        header = self._page_header(
+            page,
+            "Backups",
+            "A save is copied here before it is replaced. Nothing is deleted.",
+            header_actions,
+        )
+        header.grid(
+            row=0, column=0, sticky="ew",
+            padx=theme.px(SPACE_XL), pady=(theme.px(SPACE_XL), theme.px(SPACE_MD)),
         )
 
-        info_card, info_inner = card(page, padding=SPACE_MD)
-        info_card.grid(row=3, column=0, sticky="ew", padx=SPACE_XL, pady=(0, SPACE_LG))
-        _label(
-            info_inner,
-            "SwitchSync keeps the five newest backups of each game (configurable in Settings). "
-            "Renamed headers and duplicate copies are kept here too. Double-click a row to open it.",
-            size=9,
-            color=MUTED,
+        self.backups_note = _label(
+            page, "", size=8.5, color=FAINT, bg=BG_SOFT
+        )
+        self.backups_note.grid(
+            row=1, column=0, sticky="w",
+            padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_SM)),
+        )
+
+        table_card = Card(
+            page,
+            fill=CARD,
+            border=BORDER,
+            radius=theme.RADIUS_LG,
+            padding=0,
+            bg=BG_SOFT,
+        )
+        table_card.grid(
+            row=2, column=0, sticky="nsew",
+            padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_MD)),
+        )
+        inner = table_card.body
+        holder = tk.Frame(inner, bg=CARD)
+        holder.pack(fill="both", expand=True)
+        columns = ("when", "kind", "label", "path")
+        self.backups_tree = ttk.Treeview(
+            holder,
+            columns=columns,
+            show="headings",
+            selectmode="browse",
+            style="Backups.Treeview",
+        )
+        headings = {
+            "when": "When",
+            "kind": "Kind",
+            "label": "Game or folder",
+            "path": "Location",
+        }
+        widths = {"when": 150, "kind": 120, "label": 240, "path": 380}
+        for column in columns:
+            self.backups_tree.heading(column, text=headings[column], anchor="w")
+            self.backups_tree.column(
+                column, width=theme.px(widths[column]), minwidth=theme.px(80),
+                stretch=column == "path", anchor="w",
+            )
+        scroll = ttk.Scrollbar(
+            holder,
+            orient="vertical",
+            command=self.backups_tree.yview,
+            style="Thin.Vertical.TScrollbar",
+        )
+        self.backups_tree.configure(yscrollcommand=scroll.set)
+        self.backups_tree.pack(
+            side="left", fill="both", expand=True,
+            padx=(theme.px(SPACE_SM), 0), pady=theme.px(SPACE_SM),
+        )
+        scroll.pack(side="right", fill="y", padx=(0, theme.px(4)), pady=theme.px(SPACE_SM))
+        self.backups_tree.bind(
+            "<Double-1>", lambda _event: self.open_selected_backup()
+        )
+        self.backups_tree.tag_configure("odd", background=CARD)
+        self.backups_tree.tag_configure("even", background=theme.mix(CARD, CARD_ALT, 0.35))
+        self.backups_empty = EmptyState(
+            holder,
+            "archive",
+            "No backups yet",
+            "A backup appears here before any save is replaced.",
             bg=CARD,
-            wraplength=960,
-        ).pack(anchor="w")
+        )
+
+        info_card = Card(
+            page,
+            fill=BG_SOFT,
+            border=BORDER,
+            radius=theme.RADIUS_MD,
+            padding=SPACE_MD,
+            bg=BG_SOFT,
+        )
+        info_card.grid(
+            row=3, column=0, sticky="ew",
+            padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_LG)),
+        )
+        info_row = tk.Frame(info_card.body, bg=BG_SOFT)
+        info_row.pack(fill="x")
+        tk.Label(
+            info_row,
+            text=icons.glyph("info") if icons.available() else "",
+            bg=BG_SOFT, fg=FAINT, font=theme.icon(10),
+        ).pack(side="left", anchor="n", padx=(0, theme.px(8)))
+        _label(
+            info_row,
+            "SwitchSync keeps the five newest backups of each game (configurable "
+            "in Settings). Renamed headers and duplicate copies are kept here too. "
+            "Double-click a row to open it.",
+            size=8.5, color=MUTED, bg=BG_SOFT, wrap=960,
+        ).pack(side="left", fill="x", expand=True)
 
     def refresh_backups(self) -> None:
         entries = list_backups(self.config)
         self.backups_tree.delete(*self.backups_tree.get_children())
         self.backup_rows = []
-        for entry in entries:
+        for index, entry in enumerate(entries):
             row = self.backups_tree.insert(
-                "", "end", values=(entry.when, entry.kind, entry.label, entry.path)
+                "",
+                "end",
+                values=(entry.when, entry.kind, entry.label, entry.path),
+                tags=("even" if index % 2 else "odd",),
             )
             self.backup_rows.append(row)
         if entries:
-            self.backups_empty.pack_forget()
+            self.backups_empty.place_forget()
         else:
-            self.backups_empty.pack(fill="x", pady=SPACE_LG)
+            self.backups_empty.place(relx=0.5, rely=0.42, anchor="center")
         self.backups_note.configure(
-            text=f"{len(entries)} backup folder(s)" if entries else "No backups yet"
+            text=(
+                f"{len(entries)} backup folder{'s' if len(entries) != 1 else ''}"
+                if entries
+                else "No backups yet"
+            )
         )
 
     def open_backups_folder(self) -> None:
@@ -1381,40 +1703,116 @@ class SwitchSyncApp:
     # --------------------------------------------------------------- activity
 
     def _build_activity(self) -> None:
-        page = tk.Frame(self.content, bg=BG)
+        page = tk.Frame(self.content, bg=BG_SOFT)
         self.pages["activity"] = page
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(2, weight=1)
 
-        header = self._page_header(page, "Activity", "Every check, copy, backup, and error is written here.")
-        header.grid(row=0, column=0, sticky="ew", padx=SPACE_XL, pady=(SPACE_XL, SPACE_MD))
+        def header_actions(holder: tk.Frame) -> None:
+            Button(
+                holder, "Copy visible", self.copy_log, "secondary",
+                icon="copy", height=36, bg=BG_SOFT,
+            ).pack(side="left")
+            Button(
+                holder, "Open log file", self.open_log_file, "ghost",
+                icon="external-link", height=36, bg=BG_SOFT,
+            ).pack(side="left", padx=(theme.px(SPACE_SM), 0))
+            Button(
+                holder, "Refresh", lambda: self.refresh_log(force=True), "ghost",
+                icon="refresh-cw", height=36, bg=BG_SOFT,
+            ).pack(side="left", padx=(theme.px(SPACE_SM), 0))
 
-        actions = tk.Frame(page, bg=BG)
-        actions.grid(row=1, column=0, sticky="ew", padx=SPACE_XL, pady=(0, SPACE_MD))
-        make_button(actions, "Refresh", lambda: self.refresh_log(force=True), "secondary").pack(side="left")
-        make_button(actions, "Open log file", self.open_log_file, "ghost").pack(side="left", padx=(SPACE_SM, 0))
-        make_button(actions, "Copy visible", self.copy_log, "ghost").pack(side="left", padx=(SPACE_SM, 0))
-        self.log_note = _label(actions, "", size=9, color=MUTED, bg=BG)
-        self.log_note.pack(side="right")
+        header = self._page_header(
+            page,
+            "Activity",
+            "Every check, copy, backup and error is written here.",
+            header_actions,
+        )
+        header.grid(
+            row=0, column=0, sticky="ew",
+            padx=theme.px(SPACE_XL), pady=(theme.px(SPACE_XL), theme.px(SPACE_MD)),
+        )
 
-        log_card, log_inner = card(page, padding=0)
-        log_card.grid(row=2, column=0, sticky="nsew", padx=SPACE_XL, pady=(0, SPACE_LG))
+        self.log_note = _label(page, "", size=8.5, color=FAINT, bg=BG_SOFT)
+        self.log_note.grid(
+            row=1, column=0, sticky="w",
+            padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_SM)),
+        )
+
+        log_card = Card(
+            page,
+            fill=TERMINAL_BG,
+            border=BORDER,
+            radius=theme.RADIUS_LG,
+            padding=0,
+            bg=BG_SOFT,
+        )
+        log_card.grid(
+            row=2, column=0, sticky="nsew",
+            padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_LG)),
+        )
+        inner = log_card.body
+        strip = tk.Frame(inner, bg=TERMINAL_BG)
+        strip.pack(fill="x", padx=theme.px(SPACE_MD), pady=(theme.px(SPACE_MD), 0))
+        tk.Label(
+            strip,
+            text=icons.glyph("activity") if icons.available() else "",
+            bg=TERMINAL_BG, fg=ACCENT_TEXT, font=theme.icon(10),
+        ).pack(side="left", padx=(0, theme.px(7)))
+        _label(
+            strip, "Live log", size=9, bold=True, color=SECONDARY, bg=TERMINAL_BG
+        ).pack(side="left")
+        _label(
+            strip, "newest last", size=8, color=FAINT, bg=TERMINAL_BG
+        ).pack(side="right")
+
+        body = tk.Frame(inner, bg=TERMINAL_BG)
+        body.pack(fill="both", expand=True, padx=theme.px(SPACE_MD), pady=theme.px(SPACE_MD))
         self.log_text = tk.Text(
-            log_inner,
+            body,
             bg=TERMINAL_BG,
             fg=TERMINAL_FG,
             insertbackground=TERMINAL_FG,
             relief="flat",
             bd=0,
-            font=(MONO, 9),
+            font=theme.mono(9),
             wrap="none",
-            padx=SPACE_MD,
-            pady=SPACE_MD,
+            padx=0,
+            pady=0,
+            selectbackground=ACCENT_SOFT,
+            selectforeground=TEXT,
         )
-        scroll = ttk.Scrollbar(log_inner, orient="vertical", command=self.log_text.yview)
+        scroll = ttk.Scrollbar(
+            body,
+            orient="vertical",
+            command=self.log_text.yview,
+            style="Thin.Vertical.TScrollbar",
+        )
         self.log_text.configure(yscrollcommand=scroll.set, state="disabled")
+        self.log_text.tag_configure("stamp", foreground=FAINT)
+        self.log_text.tag_configure("error", foreground=RED)
+        self.log_text.tag_configure("ok", foreground=GREEN)
         self.log_text.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+
+    def _render_log(self, content: str) -> None:
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
+        for line in content.splitlines():
+            lowered = line.lower()
+            rest_tag = ""
+            if "error" in lowered or "failed" in lowered or "problem" in lowered:
+                rest_tag = "error"
+            elif "in sync" in lowered or "match" in lowered:
+                rest_tag = "ok"
+            if line.startswith("[") and "]" in line:
+                stamp, rest = line.split("]", 1)
+                self.log_text.insert("end", stamp + "]", ("stamp",))
+                self.log_text.insert("end", rest + "\n", (rest_tag,) if rest_tag else ())
+            else:
+                self.log_text.insert("end", line + "\n", (rest_tag,) if rest_tag else ())
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
 
     def refresh_log(self, force: bool = False) -> None:
         self.last_log_refresh = time.monotonic()
@@ -1428,17 +1826,15 @@ class SwitchSyncApp:
         if not force and content == self.log_content:
             return
         self.log_content = content
-        self.log_text.configure(state="normal")
-        self.log_text.delete("1.0", "end")
-        self.log_text.insert("1.0", content)
-        self.log_text.see("end")
-        self.log_text.configure(state="disabled")
-        self.log_note.configure(text=f"{len(lines)} lines · updated just now")
+        self._render_log(content)
+        self.log_note.configure(
+            text=f"{len(lines)} line{'s' if len(lines) != 1 else ''} · updated just now"
+        )
 
     def open_log_file(self) -> None:
         path = self.config.path(self.config.log_file)
         if not path.is_file():
-            messagebox.showinfo("SwitchSync", "The log file does not exist yet.")
+            dialogs.showinfo("SwitchSync", "The log file does not exist yet.")
             return
         self._open_path(path)
 
@@ -1446,18 +1842,16 @@ class SwitchSyncApp:
         self.root.clipboard_clear()
         self.root.clipboard_append(self.log_content)
         self._set_status("The visible log was copied to the clipboard.")
+        self._toast("Log copied to the clipboard.")
 
     # --------------------------------------------------------------- settings
 
     def _build_settings(self) -> None:
-        page = tk.Frame(self.content, bg=BG)
+        page = tk.Frame(self.content, bg=BG_SOFT)
         self.pages["settings"] = page
-        scroll = ScrollFrame(page)
+        scroll = ScrollArea(page, bg=BG_SOFT)
         scroll.pack(fill="both", expand=True)
         body = scroll.inner
-
-        header = self._page_header(body, "Settings", "Paths are found automatically when the field is empty.")
-        header.pack(fill="x", padx=SPACE_XL, pady=(SPACE_XL, SPACE_MD))
 
         self.var_icloud = tk.StringVar()
         self.var_ryujinx = tk.StringVar()
@@ -1473,59 +1867,117 @@ class SwitchSyncApp:
         self.var_startup = tk.BooleanVar(value=False)
         self.var_background = tk.BooleanVar(value=False)
 
-        folders_card, folders_inner = card(body)
-        folders_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
-        self._section_head(folders_inner, "Folders", "The iCloud export and the Ryujinx user-data folder.")
-        self._folder_row(folders_inner, "iCloud switchsave", self.var_icloud, self.browse_icloud)
-        self._folder_row(folders_inner, "Ryujinx data", self.var_ryujinx, self.browse_ryujinx)
+        def header_actions(holder: tk.Frame) -> None:
+            Button(
+                holder, "Save settings", self.save_settings, "primary",
+                icon="check", height=36, bg=BG_SOFT,
+            ).pack(side="left")
+            Button(
+                holder, "Reload fields", self._load_settings_into_form, "ghost",
+                icon="rotate-ccw", height=36, bg=BG_SOFT,
+            ).pack(side="left", padx=(theme.px(SPACE_SM), 0))
+
+        header = self._page_header(
+            body,
+            "Settings",
+            "Paths are found automatically when a field is empty.",
+            header_actions,
+        )
+        header.pack(
+            fill="x", padx=theme.px(SPACE_XL),
+            pady=(theme.px(SPACE_XL), theme.px(SPACE_MD)),
+        )
+
+        # -- folders
+        folders_card = Card(
+            body, fill=CARD, border=BORDER, radius=theme.RADIUS_LG,
+            padding=SPACE_LG, bg=BG_SOFT,
+        )
+        folders_card.pack(
+            fill="x", padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_MD))
+        )
+        folders = folders_card.body
+        SectionHeader(
+            folders,
+            "Folders",
+            "The iCloud export and the Ryujinx user-data folder.",
+            icon="folder",
+        ).pack(fill="x")
+        self._folder_row(folders, "iCloud switchsave", self.var_icloud, self.browse_icloud)
+        self._folder_row(folders, "Ryujinx data", self.var_ryujinx, self.browse_ryujinx)
         _label(
-            folders_inner,
-            "When a field is empty, SwitchSync shows the folder it found by itself. Use Browse to choose a different folder.",
-            size=8,
-            color=FAINT,
-            bg=CARD,
-            wraplength=900,
-        ).pack(anchor="w", pady=(0, SPACE_SM))
-        folder_actions = tk.Frame(folders_inner, bg=CARD)
-        folder_actions.pack(fill="x", pady=(SPACE_MD, 0))
-        make_button(folder_actions, "Auto-detect both", self.auto_detect_folders, "secondary").pack(side="left")
-        make_button(folder_actions, "Open iCloud folder", self.open_icloud_root, "ghost").pack(
-            side="left", padx=(SPACE_SM, 0)
-        )
-        make_button(folder_actions, "Open Ryujinx folder", self.open_ryujinx_root, "ghost").pack(
-            side="left", padx=(SPACE_SM, 0)
-        )
+            folders,
+            "When a field is empty, SwitchSync shows the folder it found by "
+            "itself. Use Browse to choose a different folder.",
+            size=8, color=FAINT, bg=CARD, wrap=900,
+        ).pack(anchor="w", pady=(theme.px(4), theme.px(SPACE_MD)))
+        folder_actions = tk.Frame(folders, bg=CARD)
+        folder_actions.pack(fill="x")
+        Button(
+            folder_actions, "Auto-detect both", self.auto_detect_folders, "secondary",
+            icon="wand-sparkles", height=34, bg=CARD,
+        ).pack(side="left")
+        Button(
+            folder_actions, "Open iCloud", self.open_icloud_root, "ghost",
+            icon="external-link", height=34, bg=CARD,
+        ).pack(side="left", padx=(theme.px(SPACE_SM), 0))
+        Button(
+            folder_actions, "Open Ryujinx", self.open_ryujinx_root, "ghost",
+            icon="external-link", height=34, bg=CARD,
+        ).pack(side="left", padx=(theme.px(SPACE_SM), 0))
 
-        art_card, art_inner = card(body)
-        art_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
-        self._section_head(
-            art_inner,
+        # -- artwork
+        art_card = Card(
+            body, fill=CARD, border=BORDER, radius=theme.RADIUS_LG,
+            padding=SPACE_LG, bg=BG_SOFT,
+        )
+        art_card.pack(
+            fill="x", padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_MD))
+        )
+        art = art_card.body
+        SectionHeader(
+            art,
             "Artwork",
-            "Covers and icons come from SteamGridDB. The app has its own key; you can paste another.",
-        )
-        art_row = tk.Frame(art_inner, bg=CARD)
-        art_row.pack(fill="x")
-        _label(art_row, "API KEY", size=8, bold=True, color=MUTED, bg=CARD).pack(side="left")
-        art_entry = make_entry(art_row, self.var_griddb)
-        art_entry.pack(side="left", fill="x", expand=True, padx=(SPACE_LG, 0), ipady=5)
-        art_link = _label(
-            art_inner,
+            "Covers and icons come from SteamGridDB. The app has its own key; "
+            "you can paste another.",
+            icon="image",
+        ).pack(fill="x")
+        _label(
+            art, "STEAMGRIDDB API KEY", size=8, bold=True, color=MUTED, bg=CARD
+        ).pack(anchor="w", pady=(0, theme.px(5)))
+        TextInput(
+            art, self.var_griddb, placeholder="Paste a key to override the built-in one",
+            icon="key-round", width=40, height=36, bg=CARD,
+        ).pack(fill="x")
+        link_row = tk.Frame(art, bg=CARD)
+        link_row.pack(fill="x", pady=(theme.px(6), 0))
+        LinkButton(
+            link_row,
             "steamgriddb.com → profile → preferences → API",
-            size=8,
-            color=ACCENT,
-            bg=CARD,
-        )
-        art_link.configure(cursor="hand2", font=(FONT, 8, "underline"))
-        art_link.pack(anchor="w", pady=(SPACE_XS, 0))
-        art_link.bind("<Button-1>", lambda _event: webbrowser.open(API_KEY_URL))
-        make_button(art_inner, "Reload artwork", self.reload_artwork, "ghost").pack(
-            anchor="w", pady=(SPACE_SM, 0)
-        )
+            lambda: webbrowser.open(API_KEY_URL),
+            icon="external-link", bg=CARD,
+        ).pack(side="left")
+        Button(
+            art, "Reload artwork", self.reload_artwork, "ghost",
+            icon="refresh-cw", height=32, bg=CARD,
+        ).pack(anchor="w", pady=(theme.px(SPACE_SM), 0))
 
-        behaviour_card, behaviour_inner = card(body)
-        behaviour_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
-        self._section_head(behaviour_inner, "Sync behaviour", "Defaults are safe. Change them only when you need to.")
-        grid = tk.Frame(behaviour_inner, bg=CARD)
+        # -- behaviour
+        behaviour_card = Card(
+            body, fill=CARD, border=BORDER, radius=theme.RADIUS_LG,
+            padding=SPACE_LG, bg=BG_SOFT,
+        )
+        behaviour_card.pack(
+            fill="x", padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_MD))
+        )
+        behaviour = behaviour_card.body
+        SectionHeader(
+            behaviour,
+            "Sync behaviour",
+            "Defaults are safe. Change them only when you need to.",
+            icon="sliders-horizontal",
+        ).pack(fill="x")
+        grid = tk.Frame(behaviour, bg=CARD)
         grid.pack(fill="x")
         for column in range(3):
             grid.grid_columnconfigure(column, weight=1, uniform="settings")
@@ -1540,93 +1992,139 @@ class SwitchSyncApp:
         for index, (text, variable) in enumerate(fields):
             row, column = divmod(index, 3)
             cell = tk.Frame(grid, bg=CARD)
-            cell.grid(row=row, column=column, sticky="ew", padx=(0, SPACE_MD), pady=(0, SPACE_MD))
-            _label(cell, text.upper(), size=8, bold=True, color=MUTED, bg=CARD).pack(
-                anchor="w", pady=(0, SPACE_XS)
+            cell.grid(
+                row=row, column=column, sticky="ew",
+                padx=(0, theme.px(SPACE_MD)), pady=(0, theme.px(SPACE_MD)),
             )
-            make_entry(cell, variable).pack(fill="x", ipady=5)
+            _label(
+                cell, text.upper(), size=8, bold=True, color=MUTED, bg=CARD
+            ).pack(anchor="w", pady=(0, theme.px(5)))
+            TextInput(
+                cell, variable, width=10, height=34, bg=CARD,
+            ).pack(fill="x")
 
         self._entry_block(
-            behaviour_inner,
+            behaviour,
             "Ryujinx process names",
             self.var_processes,
             "Comma separated. Add the program name when you use another build.",
         )
         self._entry_block(
-            behaviour_inner,
+            behaviour,
             "Only sync these title ids",
             self.var_titles,
             "Comma separated 16-character title ids. Leave empty for every game.",
         )
 
-        service_card, service_inner = card(body)
-        service_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
-        self._section_head(
-            service_inner,
+        # -- background sync
+        service_card = Card(
+            body, fill=CARD, border=BORDER, radius=theme.RADIUS_LG,
+            padding=SPACE_LG, bg=BG_SOFT,
+        )
+        service_card.pack(
+            fill="x", padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_MD))
+        )
+        service = service_card.body
+        SectionHeader(
+            service,
             "Background sync",
-            "The watcher runs hidden, checks both sides, and copies only when a save really changed.",
+            "The watcher runs hidden, checks both sides, and copies only when "
+            "a save really changed.",
+            icon="activity",
+        ).pack(fill="x")
+        self.check_background = CheckRow(
+            service,
+            "Run background sync now",
+            self.var_background,
+            self.toggle_background,
+            note="Start or stop the hidden watcher without closing this window.",
+            bg=CARD,
         )
-        self.check_background = ttk.Checkbutton(
-            service_inner,
-            text="Run background sync now",
-            variable=self.var_background,
-            command=self.toggle_background,
+        self.check_background.pack(fill="x")
+        self.background_status = _label(
+            service, "Checking…", size=9, color=MUTED, bg=CARD, wrap=900
         )
-        self.check_background.pack(anchor="w", pady=(2, SPACE_XS))
-        self.background_status = _label(service_inner, "Checking…", size=9, color=MUTED, bg=CARD, wraplength=900)
-        self.background_status.pack(anchor="w")
+        self.background_status.pack(anchor="w", pady=(theme.px(SPACE_SM), 0))
 
-        startup_card, startup_inner = card(body)
-        startup_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
-        self._section_head(
-            startup_inner,
+        # -- windows startup
+        startup_card = Card(
+            body, fill=CARD, border=BORDER, radius=theme.RADIUS_LG,
+            padding=SPACE_LG, bg=BG_SOFT,
+        )
+        startup_card.pack(
+            fill="x", padx=theme.px(SPACE_XL), pady=(0, theme.px(SPACE_MD))
+        )
+        startup = startup_card.body
+        SectionHeader(
+            startup,
             "Windows startup",
-            "The hidden watcher keeps working when this window is closed. It runs with administrator rights.",
+            "The hidden watcher keeps working when this window is closed. It "
+            "runs with administrator rights.",
+            icon="power",
+        ).pack(fill="x")
+        self.check_startup = CheckRow(
+            startup,
+            "Start SwitchSync when I sign in to Windows",
+            self.var_startup,
+            self.toggle_startup,
+            note="Adds a Task Scheduler entry that launches the hidden watcher.",
+            bg=CARD,
         )
-        ttk.Checkbutton(
-            startup_inner,
-            text="Start SwitchSync when I sign in to Windows",
-            variable=self.var_startup,
-            command=self.toggle_startup,
-        ).pack(anchor="w", pady=(2, SPACE_XS))
-        self.startup_status = _label(startup_inner, "Checking…", size=9, color=MUTED, bg=CARD, wraplength=900)
-        self.startup_status.pack(anchor="w")
+        self.check_startup.pack(fill="x")
+        self.startup_status = _label(
+            startup, "Checking…", size=9, color=MUTED, bg=CARD, wrap=900
+        )
+        self.startup_status.pack(anchor="w", pady=(theme.px(SPACE_SM), 0))
 
-        save_bar = tk.Frame(body, bg=BG)
-        save_bar.pack(fill="x", padx=SPACE_XL, pady=(SPACE_XS, SPACE_XXL))
-        make_button(save_bar, "Save settings", self.save_settings, "primary").pack(side="left")
-        make_button(save_bar, "Reload fields", self._load_settings_into_form, "secondary").pack(
-            side="left", padx=(SPACE_SM, 0)
+        save_bar = tk.Frame(body, bg=BG_SOFT)
+        save_bar.pack(
+            fill="x", padx=theme.px(SPACE_XL), pady=(theme.px(SPACE_XS), theme.px(SPACE_XXL))
         )
-        make_button(save_bar, "Restart background sync", self.restart_service, "ghost").pack(
-            side="left", padx=(SPACE_SM, 0)
-        )
-
-    def _section_head(self, parent: tk.Misc, title: str, subtitle: str) -> None:
-        _label(parent, title, size=12, bold=True, bg=CARD).pack(anchor="w")
-        _label(parent, subtitle, size=9, color=MUTED, bg=CARD, wraplength=920).pack(
-            anchor="w", pady=(2, SPACE_MD)
-        )
+        Button(
+            save_bar, "Save settings", self.save_settings, "primary",
+            icon="check", height=38, bg=BG_SOFT,
+        ).pack(side="left")
+        Button(
+            save_bar, "Restart background sync", self.restart_service, "secondary",
+            icon="refresh-ccw", height=38, bg=BG_SOFT,
+        ).pack(side="left", padx=(theme.px(SPACE_SM), 0))
+        _label(
+            save_bar,
+            "Changes to folders or timings apply to the hidden watcher after a restart.",
+            size=8.5, color=FAINT, bg=BG_SOFT, wrap=520,
+        ).pack(side="left", padx=(theme.px(SPACE_LG), 0))
 
     def _folder_row(
         self, parent: tk.Misc, text: str, variable: tk.StringVar, browse: Callable[[], None]
     ) -> None:
-        row = tk.Frame(parent, bg=CARD)
-        row.pack(fill="x", pady=(0, SPACE_SM))
-        _label(row, text, size=9, bold=True, bg=CARD).pack(side="left")
-        make_entry(row, variable).pack(side="left", fill="x", expand=True, padx=(SPACE_LG, 0), ipady=5)
-        make_button(row, "Browse", browse, "secondary").pack(side="left", padx=(SPACE_SM, 0))
-
-    def _entry_block(self, parent: tk.Misc, text: str, variable: tk.StringVar, note: str) -> None:
         block = tk.Frame(parent, bg=CARD)
-        block.pack(fill="x", pady=(SPACE_XS, 0))
-        _label(block, text.upper(), size=8, bold=True, color=MUTED, bg=CARD).pack(
-            anchor="w", pady=(0, SPACE_XS)
-        )
-        make_entry(block, variable).pack(fill="x", ipady=5)
-        _label(block, note, size=8, color=FAINT, bg=CARD, wraplength=900).pack(
-            anchor="w", pady=(3, SPACE_SM)
-        )
+        block.pack(fill="x", pady=(0, theme.px(SPACE_MD)))
+        _label(
+            block, text.upper(), size=8, bold=True, color=MUTED, bg=CARD
+        ).pack(anchor="w", pady=(0, theme.px(5)))
+        row = tk.Frame(block, bg=CARD)
+        row.pack(fill="x")
+        TextInput(
+            row, variable, placeholder="Detected automatically",
+            icon="folder", width=30, height=36, bg=CARD,
+        ).pack(side="left", fill="x", expand=True)
+        Button(
+            row, "Browse", browse, "secondary", icon="folder-open",
+            height=36, bg=CARD,
+        ).pack(side="left", padx=(theme.px(SPACE_SM), 0))
+
+    def _entry_block(
+        self, parent: tk.Misc, text: str, variable: tk.StringVar, note: str
+    ) -> None:
+        block = tk.Frame(parent, bg=CARD)
+        block.pack(fill="x", pady=(0, theme.px(SPACE_MD)))
+        _label(
+            block, text.upper(), size=8, bold=True, color=MUTED, bg=CARD
+        ).pack(anchor="w", pady=(0, theme.px(5)))
+        TextInput(block, variable, width=40, height=36, bg=CARD).pack(fill="x")
+        _label(
+            block, note, size=8, color=FAINT, bg=CARD, wrap=900
+        ).pack(anchor="w", pady=(theme.px(4), 0))
 
     def _detected_folders(self) -> tuple[str, str]:
         icloud = self.config.icloud_switchsave
@@ -1666,7 +2164,8 @@ class SwitchSyncApp:
             )
         )
         self._run_async(
-            "Checking startup", task_state, lambda state: self._show_startup_state(str(state)), quiet=True
+            "Checking startup", task_state,
+            lambda state: self._show_startup_state(str(state)), quiet=True,
         )
 
     def _show_startup_state(self, state: str) -> None:
@@ -1712,9 +2211,10 @@ class SwitchSyncApp:
             if ryujinx is not None:
                 self.var_ryujinx.set(str(ryujinx))
             if problems:
-                messagebox.showwarning("SwitchSync", problems)
+                dialogs.showwarning("SwitchSync", problems)
             else:
                 self._set_status("Both folders were found. Click Save settings to keep them.")
+                self._toast("Both folders were found.")
 
         self._run_async("Finding folders", find, done)
 
@@ -1752,7 +2252,7 @@ class SwitchSyncApp:
                 if len(title) != 16 or any(char not in "0123456789abcdef" for char in title):
                     raise ValueError(f"{title} is not a 16-character hexadecimal title id.")
         except ValueError as exc:
-            messagebox.showwarning("SwitchSync", str(exc))
+            dialogs.showwarning("SwitchSync", str(exc))
             return
         self.config.icloud_switchsave = self.var_icloud.get().strip()
         self.config.ryujinx_data = self.var_ryujinx.get().strip()
@@ -1768,13 +2268,15 @@ class SwitchSyncApp:
         try:
             save_config(self.config, self.config_path)
         except OSError as exc:
-            messagebox.showerror("SwitchSync", f"Could not save config.json.\n\n{exc}")
+            dialogs.showerror("SwitchSync", f"Could not save config.json.\n\n{exc}")
             return
         self._set_status("Settings saved.")
+        self._toast("Settings saved.")
         if self.service_running:
-            messagebox.showinfo(
+            dialogs.showinfo(
                 "SwitchSync",
-                "Settings saved.\n\nUse Restart background sync so the new folders and timings are used right away.",
+                "Settings saved.\n\nUse Restart background sync so the new "
+                "folders and timings are used right away.",
             )
         self.reload_artwork()
         self.refresh_games(quiet=True)
@@ -1788,7 +2290,9 @@ class SwitchSyncApp:
             ok, message = result  # type: ignore[misc]
             self._set_status(message)
             if not ok:
-                messagebox.showwarning("SwitchSync", message)
+                dialogs.showwarning("SwitchSync", message)
+            else:
+                self._toast(message)
             self.root.after(800, self._refresh_live)
 
         self._run_async("Restarting background sync", work, done, force=True)
@@ -1797,9 +2301,9 @@ class SwitchSyncApp:
         """The background sync switch. One action at a time, never a dead click."""
         wanted = bool(self.var_background.get())
         if self.service_busy:
+            self.var_background.set(self.service_running)
             return
         self.service_busy = True
-        self.check_background.configure(state="disabled")
         self.background_status.configure(
             text="Starting the hidden watcher…" if wanted else "Stopping the hidden watcher…"
         )
@@ -1811,14 +2315,13 @@ class SwitchSyncApp:
         def done(result: object) -> None:
             ok, message = result  # type: ignore[misc]
             self.service_busy = False
-            self.check_background.configure(state="normal")
             running = single_instance_exists()
             self.service_running = running
             self.var_background.set(running)
             self._set_status(message)
             self._refresh_live()
             if not ok:
-                messagebox.showwarning("SwitchSync", message)
+                dialogs.showwarning("SwitchSync", message)
             else:
                 self._toast(message)
             self.refresh_log(force=True)
@@ -1827,6 +2330,7 @@ class SwitchSyncApp:
 
     def toggle_startup(self) -> None:
         if self.setting_startup:
+            self.var_startup.set(self.task_exists_cache)
             return
         wanted = bool(self.var_startup.get())
 
@@ -1836,9 +2340,10 @@ class SwitchSyncApp:
                 self.setting_startup = True
                 self.var_startup.set(not wanted)
                 self.setting_startup = False
-                messagebox.showerror("SwitchSync", message)
+                dialogs.showerror("SwitchSync", message)
             else:
                 self._set_status(message)
+                self._toast(message)
                 self._refresh_startup_status()
                 self._refresh_live()
 
@@ -1854,7 +2359,7 @@ class SwitchSyncApp:
         elif self.config.icloud_switchsave:
             self._open_path(Path(self.config.icloud_switchsave))
         else:
-            messagebox.showinfo("SwitchSync", "The iCloud folder is not known yet.")
+            dialogs.showinfo("SwitchSync", "The iCloud folder is not known yet.")
 
     def open_ryujinx_root(self) -> None:
         environment = self.snapshot.environment
@@ -1863,125 +2368,163 @@ class SwitchSyncApp:
         elif self.config.ryujinx_data:
             self._open_path(Path(self.config.ryujinx_data))
         else:
-            messagebox.showinfo("SwitchSync", "The Ryujinx folder is not known yet.")
+            dialogs.showinfo("SwitchSync", "The Ryujinx folder is not known yet.")
 
     # ------------------------------------------------------------------- help
 
     def _build_help(self) -> None:
-        page = tk.Frame(self.content, bg=BG)
+        page = tk.Frame(self.content, bg=BG_SOFT)
         self.pages["help"] = page
-        scroll = ScrollFrame(page)
+        scroll = ScrollArea(page, bg=BG_SOFT)
         scroll.pack(fill="both", expand=True)
         body = scroll.inner
 
         header = self._page_header(
             body,
             "Help",
-            "What SwitchSync does, what it needs, and how to get the phone and PC in step.",
+            "What SwitchSync does, what it needs, and how to get the phone and "
+            "PC in step.",
         )
-        header.pack(fill="x", padx=SPACE_XL, pady=(SPACE_XL, SPACE_MD))
+        header.pack(
+            fill="x", padx=theme.px(SPACE_XL),
+            pady=(theme.px(SPACE_XL), theme.px(SPACE_MD)),
+        )
 
-        what_card, what_inner = card(body)
-        what_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
-        self._section_head(
-            what_inner,
-            "What SwitchSync does",
+        what = self._help_card(body).body
+        SectionHeader(
+            what, "What SwitchSync does",
             "Play on the phone, then on the PC, without copying folders by hand.",
-        )
+            icon="sparkles",
+        ).pack(fill="x")
         _label(
-            what_inner,
-            "SwitchSync pairs a save by comparing the files on both sides: the same game "
-            "holds the same file names, so the two folders pair even when the header or the "
-            "user id differs. Ryujinx supplies the game name. When Ryujinx opens it pulls a "
-            "newer iCloud save; while Ryujinx runs it touches nothing; when Ryujinx closes it "
-            "pushes a newer PC save back to iCloud. Every replaced save is backed up first, "
-            "and every copy is checked with SHA-256.",
-            size=9,
-            color=MUTED,
-            bg=CARD,
-            wraplength=940,
+            what,
+            "SwitchSync pairs a save by comparing the files on both sides: the "
+            "same game holds the same file names, so the two folders pair even "
+            "when the header or the user id differs. Ryujinx supplies the game "
+            "name. When Ryujinx opens it pulls a newer iCloud save; while Ryujinx "
+            "runs it touches nothing; when Ryujinx closes it pushes a newer PC "
+            "save back to iCloud. Every replaced save is backed up first, and "
+            "every copy is checked with SHA-256.",
+            size=9.5, color=SECONDARY, bg=CARD, wrap=940,
         ).pack(anchor="w")
 
-        shortcuts_card, shortcuts_inner = card(body)
-        shortcuts_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
-        self._section_head(
-            shortcuts_inner,
-            "iPhone shortcuts",
-            "Install both in the Shortcuts app. They move the save around a MelonX session.",
-        )
+        shortcuts = self._help_card(body).body
+        SectionHeader(
+            shortcuts, "iPhone shortcuts",
+            "Install both in the Shortcuts app. They move the save around a "
+            "MelonX session.",
+            icon="smartphone",
+        ).pack(fill="x")
         for name, description, url in SHORTCUT_LINKS:
-            row = tk.Frame(shortcuts_inner, bg=CARD)
-            row.pack(fill="x", pady=(0, SPACE_MD))
-            _label(row, name, size=10, bold=True, bg=CARD).pack(anchor="w")
-            _label(row, description, size=9, color=MUTED, bg=CARD, wraplength=880).pack(
-                anchor="w", pady=(2, 2)
-            )
-            link = _label(row, url, size=9, color=ACCENT, bg=CARD)
-            link.configure(cursor="hand2", font=(FONT, 9, "underline"))
-            link.pack(anchor="w")
-            link.bind("<Button-1>", lambda _event, target=url: webbrowser.open(target))
+            row = tk.Frame(shortcuts, bg=CARD)
+            row.pack(fill="x", pady=(0, theme.px(SPACE_MD)))
+            top = tk.Frame(row, bg=CARD)
+            top.pack(fill="x")
+            _label(top, name, size=10, bold=True, bg=CARD).pack(side="left")
+            LinkButton(
+                top, "Install", lambda target=url: webbrowser.open(target),
+                icon="external-link", bg=CARD,
+            ).pack(side="right")
+            _label(
+                row, description, size=9, color=MUTED, bg=CARD, wrap=880
+            ).pack(anchor="w", pady=(theme.px(2), 0))
 
-        setup_card, setup_inner = card(body)
-        setup_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
-        self._section_head(setup_inner, "First-time setup", "Three things, in this order.")
+        setup = self._help_card(body).body
+        SectionHeader(
+            setup, "First-time setup", "Three things, in this order.", icon="rocket"
+        ).pack(fill="x")
         steps = (
-            ("1", "iPhone", "Install both shortcuts. In iCloud Drive, make a top-level folder named exactly switchsave (lowercase, no space)."),
-            ("2", "Windows", "Install iCloud for Windows with the same Apple ID, turn on iCloud Drive, and choose Always keep on this device for switchsave."),
-            ("3", "SwitchSync", "Open Settings, check both folder paths, save, then turn on Start SwitchSync when I sign in."),
+            ("1", "iPhone", "Install both shortcuts. In iCloud Drive, make a top-level "
+             "folder named exactly switchsave (lowercase, no space)."),
+            ("2", "Windows", "Install iCloud for Windows with the same Apple ID, turn on "
+             "iCloud Drive, and choose Always keep on this device for switchsave."),
+            ("3", "SwitchSync", "Open Settings, check both folder paths, save, then turn "
+             "on Start SwitchSync when I sign in."),
         )
         for number, title, text in steps:
-            row = tk.Frame(setup_inner, bg=CARD)
-            row.pack(fill="x", pady=(0, SPACE_SM))
-            _label(row, number, size=10, bold=True, color=ACCENT_DARK, bg=ACCENT_SOFT).pack(
-                side="left", anchor="n"
+            row = tk.Frame(setup, bg=CARD)
+            row.pack(fill="x", pady=(0, theme.px(SPACE_SM)))
+            badge = tk.Canvas(
+                row, width=theme.px(26), height=theme.px(26), bg=CARD,
+                highlightthickness=0, bd=0,
+            )
+            badge.pack(side="left", anchor="n")
+            badge.create_oval(
+                0, 0, theme.px(26), theme.px(26), fill=ACCENT_SOFT, outline=""
+            )
+            badge.create_text(
+                theme.px(13), theme.px(13), text=number, fill=ACCENT_TEXT,
+                font=theme.font(9, "bold"),
             )
             words = tk.Frame(row, bg=CARD)
-            words.pack(side="left", fill="x", expand=True, padx=(SPACE_MD, 0))
-            _label(words, title, size=9, bold=True, bg=CARD).pack(anchor="w")
-            _label(words, text, size=9, color=MUTED, bg=CARD, wraplength=840).pack(anchor="w")
+            words.pack(side="left", fill="x", expand=True, padx=(theme.px(SPACE_MD), 0))
+            _label(words, title, size=9.5, bold=True, bg=CARD).pack(anchor="w")
+            _label(
+                words, text, size=9, color=MUTED, bg=CARD, wrap=840
+            ).pack(anchor="w", pady=(theme.px(1), 0))
 
-        notes_card, notes_inner = card(body)
-        notes_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_MD))
-        self._section_head(notes_inner, "Good to know", "The rules that keep a save safe.")
-        notes = (
+        notes = self._help_card(body).body
+        SectionHeader(
+            notes, "Good to know", "The rules that keep a save safe.",
+            icon="shield-check",
+        ).pack(fill="x")
+        rules = (
             "Only one SwitchSync runs at a time, and the app asks Windows for administrator rights.",
             "A save is copied only when its contents really change.",
             "A folder that holds no game files is not counted as a copy, so a game you never ran cannot look in sync.",
             "With no baseline yet, the window says the copies differ instead of guessing which is newer.",
             "An iCloud file that is still downloading is never written over a real save.",
             "The five newest backups of each game are kept in backups.",
-            "Closing this window hides it to the tray. Use Exit in the tray menu, or the power icon in the rail, to stop the app.",
+            "Closing this window hides it to the tray. Use Exit in the tray menu, or the power icon in the sidebar, to stop the app.",
         )
-        for note in notes:
-            _label(notes_inner, f"•  {note}", size=9, color=MUTED, bg=CARD, wraplength=920).pack(
-                anchor="w", pady=(0, SPACE_XS)
-            )
+        for rule in rules:
+            row = tk.Frame(notes, bg=CARD)
+            row.pack(fill="x", pady=(0, theme.px(SPACE_XS)))
+            tk.Label(
+                row,
+                text=icons.glyph("check") if icons.available() else "•",
+                bg=CARD, fg=GREEN, font=theme.icon(9),
+            ).pack(side="left", anchor="n", padx=(0, theme.px(8)), pady=theme.px(1))
+            _label(
+                row, rule, size=9, color=MUTED, bg=CARD, wrap=900
+            ).pack(side="left", fill="x", expand=True)
 
-        about_card, about_inner = card(body)
-        about_card.pack(fill="x", padx=SPACE_XL, pady=(0, SPACE_XL))
-        self._section_head(about_inner, "About", f"SwitchSync {__version__}")
+        about = self._help_card(body, last=True).body
+        SectionHeader(
+            about, "About", f"SwitchSync {__version__}", icon="info"
+        ).pack(fill="x")
         _label(
-            about_inner,
-            "A local Windows app for Nintendo Switch save files. It keeps no account and sends no telemetry. The only shared place is the iCloud Drive folder you already use. Source and releases:",
-            size=9,
-            color=MUTED,
-            bg=CARD,
-            wraplength=900,
+            about,
+            "A local Windows app for Nintendo Switch save files. It keeps no "
+            "account and sends no telemetry. The only shared place is the iCloud "
+            "Drive folder you already use. Source and releases:",
+            size=9.5, color=SECONDARY, bg=CARD, wrap=900,
         ).pack(anchor="w")
-        repo = _label(about_inner, "github.com/MiantsaFanirina/SwitchSync", size=9, color=ACCENT, bg=CARD)
-        repo.configure(cursor="hand2", font=(FONT, 9, "underline"))
-        repo.pack(anchor="w", pady=(SPACE_XS, 0))
-        repo.bind("<Button-1>", lambda _event: webbrowser.open("https://github.com/MiantsaFanirina/SwitchSync"))
+        LinkButton(
+            about,
+            "github.com/MiantsaFanirina/SwitchSync",
+            lambda: webbrowser.open("https://github.com/MientsaFanirina/SwitchSync".replace("Mientsa", "Miantsa")),
+            icon="external-link", bg=CARD,
+        ).pack(anchor="w", pady=(theme.px(6), 0))
+
+    def _help_card(self, parent: tk.Misc, *, last: bool = False) -> Card:
+        card = Card(
+            parent, fill=CARD, border=BORDER, radius=theme.RADIUS_LG,
+            padding=SPACE_LG, bg=BG_SOFT,
+        )
+        card.pack(
+            fill="x", padx=theme.px(SPACE_XL),
+            pady=(0, theme.px(SPACE_LG if last else SPACE_MD)),
+        )
+        return card
 
     # -------------------------------------------- live state and sync actions
 
     def _set_chip(self, key: str, text: str, colour: str) -> None:
-        holder = self.chips.get(key)
-        if holder is None:
+        pill = self.chips.get(key)
+        if pill is None:
             return
-        dot, label = holder
-        dot.configure(fg=colour)
-        label.configure(text=text)
+        pill.set(text, fg=SECONDARY, fill=CARD, dot=colour)
 
     def _refresh_live(self) -> None:
         self.service_running = single_instance_exists()
@@ -1993,7 +2536,7 @@ class SwitchSyncApp:
 
         self._set_chip(
             "watcher",
-            "Syncing" if self.service_running else "Not syncing",
+            "Syncing" if self.service_running else "Idle",
             GREEN if self.service_running else FAINT,
         )
         self._set_chip(
@@ -2007,9 +2550,6 @@ class SwitchSyncApp:
             "iCloud missing" if snapshot.error else "iCloud ready",
             RED if snapshot.error else GREEN,
         )
-        self._set_chip(
-            "tray", "Tray active" if _TRAY_AVAILABLE else "No tray", FAINT
-        )
 
         self.service_value.configure(
             text="Running" if self.service_running else "Stopped",
@@ -2022,27 +2562,41 @@ class SwitchSyncApp:
         else:
             sub = "Starts at sign-in" if self.task_exists_cache else "Manual start only"
         self.service_sub.configure(text=sub)
+        self.side_dot.configure(fg=GREEN if self.service_running else FAINT)
+        self.side_state.configure(text="Background sync on" if self.service_running else "Background sync off")
+        self.side_sub.configure(
+            text="Watching both folders" if self.service_running else "Manual start only"
+        )
 
         total = len(snapshot.games)
+        paired = sum(1 for game in snapshot.games if game.paired)
+        self.stat_games.configure(text=str(total))
+        self.stat_paired.configure(text=str(paired))
+
         if snapshot.error:
-            self.banner_label.configure(text=f"  {snapshot.error}")
-            self.banner.grid()
+            self.banner_label.configure(text=snapshot.error)
+            if not self.banner.winfo_ismapped():
+                self.banner.pack(
+                    fill="x", padx=theme.px(SPACE_XL),
+                    pady=(0, theme.px(SPACE_MD)), before=self.home_body,
+                )
         else:
-            self.banner.grid_remove()
+            if self.banner.winfo_ismapped():
+                self.banner.pack_forget()
             if total:
-                paired = sum(1 for game in snapshot.games if game.paired)
                 self._set_status(
-                    f"{total} game(s) found, {paired} on both devices. Nothing is copied during a check."
+                    f"{total} game(s) found, {paired} on both devices. "
+                    "Nothing is copied during a check."
                 )
             elif snapshot.problems:
                 self._set_status(" · ".join(snapshot.problems))
             else:
                 self._set_status("No games found yet. Open a game, then click Rescan games.")
 
-        self.btn_start.configure(state="disabled" if self.service_running else "normal")
-        self.btn_stop.configure(state="normal" if self.service_running else "disabled")
-        self.btn_sync.configure(state="disabled" if self.ryujinx_running or self.busy_label else "normal")
-        self.btn_check.configure(state="disabled" if self.busy_label else "normal")
+        self.btn_start.set_enabled(not self.service_running and self.busy_label is None)
+        self.btn_stop.set_enabled(self.service_running)
+        self.btn_sync.set_enabled(not self.ryujinx_running and self.busy_label is None)
+        self.btn_check.set_enabled(self.busy_label is None)
         if not self.service_busy:
             self.var_background.set(self.service_running)
         self.background_status.configure(
@@ -2087,11 +2641,7 @@ class SwitchSyncApp:
         )
 
     def rescan_games(self) -> None:
-        """Read both save folders again, file by file, and repair header names.
-
-        This is the button to press when a game that exists on both devices is
-        missing, or carries a name you do not expect.
-        """
+        """Read both save folders again, file by file, and repair header names."""
         if self.busy_label is not None:
             self._set_status(f"Please wait - {self.busy_label} is still running.")
             return
@@ -2121,7 +2671,6 @@ class SwitchSyncApp:
         self.snapshot = snapshot
         self._refresh_live()
         self.refresh_log(force=True)
-        # Covers first, so the wall draws with artwork instead of initials.
         self._load_covers(snapshot.games)
         self._fill_games()
 
@@ -2146,7 +2695,8 @@ class SwitchSyncApp:
         try:
             with Image.open(path) as source:
                 fitted = ImageOps.fit(
-                    source.convert("RGBA"), (width, height), method=Image.LANCZOS
+                    source.convert("RGBA"), (theme.px(width), theme.px(height)),
+                    method=Image.LANCZOS,
                 )
             return ImageTk.PhotoImage(fitted)
         except Exception:
@@ -2170,7 +2720,7 @@ class SwitchSyncApp:
             if name not in self._covers_large:
                 path = cached_cover(base, name)
                 if path is not None:
-                    image = self._photo(path, 150, 225)
+                    image = self._photo(path, 160, 240)
                     if image is not None:
                         self._covers_large[name] = image
             if name not in self._icons:
@@ -2209,7 +2759,7 @@ class SwitchSyncApp:
                     image = self._photo(path, COVER_WIDTH, COVER_HEIGHT)
                     if image is not None:
                         self._covers[name] = image
-                        self._covers_large[name] = self._photo(path, 150, 225)
+                        self._covers_large[name] = self._photo(path, 160, 240)
                         changed = True
                 icon_path = cached_icon(base, name)
                 if icon_path is not None:
@@ -2234,7 +2784,9 @@ class SwitchSyncApp:
             ok, message = result  # type: ignore[misc]
             self._set_status(message)
             if not ok:
-                messagebox.showwarning("SwitchSync", message)
+                dialogs.showwarning("SwitchSync", message)
+            else:
+                self._toast(message)
             self.root.after(700, self._refresh_live)
 
         self._run_async("Starting background sync", start_service, done, force=True)
@@ -2244,7 +2796,9 @@ class SwitchSyncApp:
             ok, message = result  # type: ignore[misc]
             self._set_status(message)
             if not ok:
-                messagebox.showwarning("SwitchSync", message)
+                dialogs.showwarning("SwitchSync", message)
+            else:
+                self._toast(message)
             self._refresh_live()
             self.refresh_log(force=True)
 
@@ -2293,14 +2847,16 @@ class SwitchSyncApp:
 
     def sync_now(self) -> None:
         if self.ryujinx_running:
-            messagebox.showwarning(
+            dialogs.showwarning(
                 "SwitchSync",
-                "Ryujinx is open. Close it before syncing, so a save is never copied while the game is writing it.",
+                "Ryujinx is open. Close it before syncing, so a save is never "
+                "copied while the game is writing it.",
             )
             return
-        if not messagebox.askyesno(
+        if not dialogs.askyesno(
             "Sync now?",
-            "Copy saves in both directions now?\n\nThe newest copy wins and the older copy is backed up first. Only run this when Ryujinx is closed.",
+            "Copy saves in both directions now?\n\nThe newest copy wins and the "
+            "older copy is backed up first. Only run this when Ryujinx is closed.",
         ):
             return
 
@@ -2312,6 +2868,7 @@ class SwitchSyncApp:
         def done(result: object) -> None:
             lines = result  # type: ignore[assignment]
             self._set_status("Sync finished.")
+            self._toast("Sync finished.")
             self.refresh_log(force=True)
             self.refresh_games()
             self.refresh_backups()
@@ -2322,25 +2879,27 @@ class SwitchSyncApp:
     def _sync_selected(self, direction: str) -> None:
         status = self._selected_game() or self._current_game()
         if status is None:
-            messagebox.showinfo("SwitchSync", "Choose a game first.")
+            dialogs.showinfo("SwitchSync", "Choose a game first.")
             return
         if not status.paired:
-            messagebox.showinfo(
+            dialogs.showinfo(
                 "SwitchSync",
-                "This save is present on one side only. Use Sync now so the missing folder can be created safely.",
+                "This save is present on one side only. Use Sync now so the "
+                "missing folder can be created safely.",
             )
             return
         if self.ryujinx_running:
-            messagebox.showwarning("SwitchSync", "Ryujinx is open. Close it before copying a save.")
+            dialogs.showwarning("SwitchSync", "Ryujinx is open. Close it before copying a save.")
             return
         verb = (
             "copy the iCloud save onto the PC"
             if direction == "pull"
             else "copy the PC save into iCloud"
         )
-        if not messagebox.askyesno(
+        if not dialogs.askyesno(
             "Copy this save?",
-            f"{status.game_name}\n\nThis will {verb}. The copy that is replaced is backed up first.",
+            f"{status.game_name}\n\nThis will {verb}. The copy that is replaced "
+            "is backed up first.",
         ):
             return
 
@@ -2368,8 +2927,9 @@ class SwitchSyncApp:
             self.refresh_games()
             self.refresh_backups()
             if not ok:
-                messagebox.showwarning("SwitchSync", message)
+                dialogs.showwarning("SwitchSync", message)
             else:
+                self._toast(message)
                 self._show_result("Copy results", lines)
 
         label = "Getting the save from iCloud" if direction == "pull" else "Sending the save to iCloud"
@@ -2393,28 +2953,52 @@ class SwitchSyncApp:
     def open_selected_icloud(self) -> None:
         status = self._selected_game()
         if status is None or not status.icloud_path:
-            messagebox.showinfo("SwitchSync", "This game has no iCloud folder.")
+            dialogs.showinfo("SwitchSync", "This game has no iCloud folder.")
             return
         self._open_path(Path(status.icloud_path))
 
     def open_selected_pc(self) -> None:
         status = self._selected_game()
         if status is None or not status.ryujinx_path:
-            messagebox.showinfo("SwitchSync", "This game has no Ryujinx folder.")
+            dialogs.showinfo("SwitchSync", "This game has no Ryujinx folder.")
             return
         self._open_path(Path(status.ryujinx_path))
 
     def _show_result(self, title: str, lines: list[str]) -> None:
         window = tk.Toplevel(self.root)
         window.title(title)
-        window.geometry("820x460")
-        window.configure(bg=BG)
-        header = tk.Frame(window, bg=BG)
-        header.pack(fill="x", padx=SPACE_LG, pady=(SPACE_LG, SPACE_SM))
-        _label(header, title, size=14, bold=True, bg=BG).pack(anchor="w")
-        _label(header, "The same messages are written to the activity log.", size=9, color=MUTED, bg=BG).pack(anchor="w")
-        body = tk.Frame(window, bg=BG)
-        body.pack(fill="both", expand=True, padx=SPACE_LG, pady=(0, SPACE_MD))
+        window.configure(bg=BG_SOFT)
+        window.transient(self.root)
+        width = theme.px(820)
+        height = theme.px(470)
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - width) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - height) // 3
+        window.geometry(f"{width}x{height}+{x}+{y}")
+        window.minsize(theme.px(520), theme.px(320))
+        _dark_titlebar(window)
+
+        header = tk.Frame(window, bg=BG_SOFT)
+        header.pack(fill="x", padx=theme.px(SPACE_XL), pady=(theme.px(SPACE_XL), theme.px(SPACE_SM)))
+        tk.Label(
+            header,
+            text=icons.glyph("circle-check") if icons.available() else "",
+            bg=BG_SOFT, fg=GREEN, font=theme.icon(14),
+        ).pack(side="left", padx=(0, theme.px(9)))
+        words = tk.Frame(header, bg=BG_SOFT)
+        words.pack(side="left")
+        _label(words, title, size=14, bold=True, bg=BG_SOFT, display=True).pack(anchor="w")
+        _label(
+            words, "The same messages are written to the activity log.",
+            size=9, color=MUTED, bg=BG_SOFT,
+        ).pack(anchor="w")
+
+        card = Card(
+            window, fill=TERMINAL_BG, border=BORDER, radius=theme.RADIUS_MD,
+            padding=0, bg=BG_SOFT,
+        )
+        card.pack(fill="both", expand=True, padx=theme.px(SPACE_XL))
+        body = tk.Frame(card.body, bg=TERMINAL_BG)
+        body.pack(fill="both", expand=True, padx=theme.px(SPACE_MD), pady=theme.px(SPACE_MD))
         text = tk.Text(
             body,
             bg=TERMINAL_BG,
@@ -2422,48 +3006,51 @@ class SwitchSyncApp:
             insertbackground=TERMINAL_FG,
             relief="flat",
             bd=0,
-            font=(MONO, 9),
+            font=theme.mono(9),
             wrap="word",
-            padx=SPACE_MD,
-            pady=SPACE_MD,
+            padx=0,
+            pady=0,
+            selectbackground=ACCENT_SOFT,
+            selectforeground=TEXT,
         )
-        scroll = ttk.Scrollbar(body, orient="vertical", command=text.yview)
+        scroll = ttk.Scrollbar(
+            body, orient="vertical", command=text.yview,
+            style="Thin.Vertical.TScrollbar",
+        )
         text.configure(yscrollcommand=scroll.set)
         text.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
         text.insert("1.0", "\n".join(lines) if lines else "Nothing needed to be done.")
         text.configure(state="disabled")
-        make_button(window, "Close", window.destroy, "primary").pack(anchor="e", padx=SPACE_LG, pady=(0, SPACE_LG))
+
+        footer = tk.Frame(window, bg=BG_SOFT)
+        footer.pack(fill="x", padx=theme.px(SPACE_XL), pady=theme.px(SPACE_LG))
+        Button(
+            footer, "Close", window.destroy, "primary", icon="check",
+            height=36, bg=BG_SOFT,
+        ).pack(side="right")
+        window.bind("<Escape>", lambda _event: window.destroy())
+        window.focus_force()
 
     def _open_path(self, path: Path) -> None:
         try:
             if not path.exists():
-                messagebox.showinfo("SwitchSync", f"This folder does not exist:\n{path}")
+                dialogs.showinfo("SwitchSync", f"This folder does not exist:\n{path}")
                 return
             os.startfile(str(path))  # type: ignore[attr-defined]
         except OSError as exc:
-            messagebox.showwarning("SwitchSync", f"Could not open {path}.\n\n{exc}")
+            dialogs.showwarning("SwitchSync", f"Could not open {path}.\n\n{exc}")
 
     # ---------------------------------------------------------------- toasts
 
-    def _toast(self, message: str, duration: int = 2200) -> None:
-        try:
-            toast = tk.Toplevel(self.root)
-            toast.overrideredirect(True)
-            toast.attributes("-topmost", True)
-            frame = tk.Frame(
-                toast, bg=CARD_ALT, bd=0, highlightthickness=1, highlightbackground=BORDER
-            )
-            frame.pack(fill="both", expand=True)
-            _label(frame, message, size=9, color=TEXT, bg=CARD_ALT).pack()
-            frame.winfo_children()[0].configure(padx=SPACE_LG, pady=SPACE_MD)
-            toast.update_idletasks()
-            x = self.root.winfo_x() + self.root.winfo_width() - toast.winfo_width() - 24
-            y = self.root.winfo_y() + self.root.winfo_height() - toast.winfo_height() - 24
-            toast.geometry(f"+{x}+{y}")
-            toast.after(duration, toast.destroy)
-        except Exception:
-            pass
+    def _toast(self, message: str, duration: int = 2400) -> None:
+        tone = GREEN
+        lowered = message.lower()
+        if "fail" in lowered or "could not" in lowered or "error" in lowered:
+            tone = RED
+        elif "stop" in lowered or "not " in lowered:
+            tone = AMBER
+        self.toasts.show(message, tone=tone, duration=duration)
 
     # ------------------------------------------------------------------ tray
 
@@ -2480,7 +3067,7 @@ class SwitchSyncApp:
                 continue
         if Image is None:
             raise RuntimeError("Pillow is not available")
-        return Image.new("RGB", (64, 64), (111, 124, 255))
+        return Image.new("RGB", (64, 64), (124, 140, 255))
 
     def _start_tray(self) -> None:
         if not _TRAY_AVAILABLE or pystray is None:
@@ -2490,10 +3077,18 @@ class SwitchSyncApp:
         except Exception:
             return
         menu = pystray.Menu(
-            pystray.MenuItem("Open / Show", lambda icon, item: self.root.after(0, self._restore_window), default=True),
-            pystray.MenuItem("Hide", lambda icon, item: self.root.after(0, self._hide_window)),
+            pystray.MenuItem(
+                "Open / Show",
+                lambda icon, item: self.root.after(0, self._restore_window),
+                default=True,
+            ),
+            pystray.MenuItem(
+                "Hide", lambda icon, item: self.root.after(0, self._hide_window)
+            ),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Exit", lambda icon, item: self.root.after(0, self._exit_app)),
+            pystray.MenuItem(
+                "Exit", lambda icon, item: self.root.after(0, self._exit_app)
+            ),
         )
         self.tray_icon = pystray.Icon("SwitchSync", image, "SwitchSync", menu)
 
@@ -2529,7 +3124,9 @@ class SwitchSyncApp:
                 notified = False
                 if self.tray_icon is not None:
                     try:
-                        self.tray_icon.notify("SwitchSync is still running in the background.", "SwitchSync")
+                        self.tray_icon.notify(
+                            "SwitchSync is still running in the background.", "SwitchSync"
+                        )
                         notified = True
                     except Exception:
                         pass
@@ -2567,6 +3164,7 @@ class SwitchSyncApp:
         except Exception:
             pass
         self._stop_tray()
+        self.toasts.clear()
         try:
             self.root.destroy()
         except Exception:
@@ -2579,7 +3177,7 @@ class SwitchSyncApp:
             self._hide_window()
             return
         running = single_instance_exists()
-        choice = messagebox.askyesnocancel(
+        choice = dialogs.askyesnocancel(
             "Close SwitchSync?",
             "The system tray is not available, so the window cannot hide there.\n\n"
             "Yes - minimize this window and keep SwitchSync running.\n"
@@ -2603,6 +3201,7 @@ class SwitchSyncApp:
         except Exception:
             pass
         self._stop_tray()
+        self.toasts.clear()
         self.root.destroy()
 
 
@@ -2642,14 +3241,13 @@ def run_gui(config: Config, config_path: Path | None = None) -> int:
     without them if the user says no.
     """
     if getattr(sys, "frozen", False) and not _is_admin():
-        # The exe carries an administrator manifest, so this is only a guard.
         if _relaunch_as_admin():
             return 0
 
     if not acquire_single_instance("Local\\SwitchSyncGuiMutex"):
         root = tk.Tk()
         root.withdraw()
-        messagebox.showinfo("SwitchSync", "The SwitchSync window is already open.")
+        dialogs.showinfo("SwitchSync", "The SwitchSync window is already open.")
         root.destroy()
         return 0
     try:
@@ -2661,7 +3259,22 @@ def run_gui(config: Config, config_path: Path | None = None) -> int:
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         pass
+    icons.load()
     root = tk.Tk()
+    theme.init(root)
+    if theme.has_family("lucide"):
+        theme.ICON_FONT = "lucide"
+    elif theme.has_family("Segoe Fluent Icons"):
+        theme.ICON_FONT = "Segoe Fluent Icons"
+    root.tk.call("tk", "scaling", root.winfo_fpixels("1i") / 72.0)
     SwitchSyncApp(root, config, config_path)
     root.mainloop()
     return 0
+
+
+
+
+
+
+
+
