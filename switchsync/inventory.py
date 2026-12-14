@@ -29,6 +29,14 @@ UNAVAILABLE_ATTRIBUTES = (
     | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 )
 
+# iCloud does not overwrite a name it already has. It writes ``caption 2.jpg``
+# next to ``caption.jpg``, or ``ExtraData0(1)`` next to its header. Those copies
+# are not game data, and treating them as data made one side look newer than the
+# other. A name only counts as such a copy when its plain partner is right there.
+CONFLICT_NAME = re.compile(
+    r"^(?P<base>.+?)(?: \(\d+\)|\(\d+\)| \d+)(?P<ext>\.[^.]*)?$"
+)
+
 
 class CloudFileUnavailable(Exception):
     """An iCloud file is still a placeholder and must not be copied."""
@@ -93,178 +101,6 @@ def load_game_names(games_dir: Path) -> dict[str, str]:
     return names
 
 
-def scan_saves(
-    save_root: Path,
-    game_names: dict[str, str],
-    repair: bool = False,
-    quarantine_root: Path | None = None,
-) -> list[SaveLocation]:
-    locations: list[SaveLocation] = []
-    if not save_root.is_dir():
-        return locations
-    for child in sorted(save_root.iterdir(), key=lambda item: item.name):
-        if not child.is_dir():
-            continue
-        try:
-            identity = read_save_identity(
-                child, repair=repair, quarantine_root=quarantine_root
-            )
-        except SaveIdentityError:
-            continue
-        unavailable = [
-            path.relative_to(child).as_posix()
-            for path in child.rglob("*")
-            if path.is_file() and is_cloud_placeholder(path)
-        ]
-        locations.append(
-            SaveLocation(
-                save_id=child.name,
-                path=child,
-                identity=identity,
-                game_name=game_names.get(identity.title_id, identity.title_id),
-                unavailable_files=unavailable,
-            )
-        )
-    return locations
-
-
-def _make_pair(
-    icloud: SaveLocation | None, ryujinx: SaveLocation | None
-) -> PairedSave:
-    """Build one pair. The Ryujinx identity is the state key, so the baseline
-    recorded before this version still matches."""
-    present = [item for item in (icloud, ryujinx) if item is not None]
-    identity = ryujinx.identity if ryujinx is not None else icloud.identity  # type: ignore[union-attr]
-    title_id = present[0].identity.title_id
-    named = [item.game_name for item in present if item.game_name != title_id]
-    game_name = named[0] if named else title_id
-    return PairedSave(
-        identity=identity,
-        game_name=game_name,
-        icloud=icloud,
-        ryujinx=ryujinx,
-    )
-
-
-def pair_saves(
-    icloud_saves: list[SaveLocation],
-    ryujinx_saves: list[SaveLocation],
-) -> tuple[list[PairedSave], list[str]]:
-    """Pair the two sides. Matching is tolerant on purpose.
-
-    MelonX and Ryujinx do not store the same numbers for the same game. The
-    user id is created on each device, and the save type can differ too. A
-    strict match on every header field hid real pairs (Hollow Knight on both
-    emulators was one), so pairing runs in three passes:
-
-    1. same title, save type, save index and user id: exact,
-    2. same title, save type and save index: the user id differs,
-    3. same title only, with one save on each side: the save shape differs.
-
-    A save with no twin on the other side is still listed, so the window can
-    show it and create the missing folder.
-    """
-    problems: list[str] = []
-    pairs: list[PairedSave] = []
-    used_icloud: set[int] = set()
-    used_ryujinx: set[int] = set()
-
-    def group(items: list[SaveLocation], attr: str) -> dict[str, list[SaveLocation]]:
-        grouped: dict[str, list[SaveLocation]] = defaultdict(list)
-        for item in items:
-            grouped[getattr(item.identity, attr)].append(item)
-        return grouped
-
-    icloud_by_key = group(icloud_saves, "pair_key")
-    ryujinx_by_key = group(ryujinx_saves, "pair_key")
-
-    for key in sorted(set(icloud_by_key) | set(ryujinx_by_key)):
-        left_group = icloud_by_key.get(key, [])
-        right_group = ryujinx_by_key.get(key, [])
-        # Pass 1: the same profile, so the same user id.
-        for save in left_group:
-            if id(save) in used_icloud:
-                continue
-            mate = next(
-                (
-                    other
-                    for other in right_group
-                    if id(other) not in used_ryujinx
-                    and other.identity.user_id == save.identity.user_id
-                ),
-                None,
-            )
-            if mate is not None:
-                used_icloud.add(id(save))
-                used_ryujinx.add(id(mate))
-                pairs.append(_make_pair(save, mate))
-        # Pass 2: one save on each side, so the same save with another user id.
-        left_rest = [item for item in left_group if id(item) not in used_icloud]
-        right_rest = [item for item in right_group if id(item) not in used_ryujinx]
-        if len(left_rest) == 1 and len(right_rest) == 1:
-            used_icloud.add(id(left_rest[0]))
-            used_ryujinx.add(id(right_rest[0]))
-            pairs.append(_make_pair(left_rest[0], right_rest[0]))
-
-    # Pass 3: the save type or save index differs, but the game has one save
-    # on each side, so it is still the same game.
-    left_over = [item for item in icloud_saves if id(item) not in used_icloud]
-    right_over = [item for item in ryujinx_saves if id(item) not in used_ryujinx]
-    icloud_by_title = group(left_over, "title_key")
-    ryujinx_by_title = group(right_over, "title_key")
-    for title in sorted(set(icloud_by_title) | set(ryujinx_by_title)):
-        left_group = icloud_by_title.get(title, [])
-        right_group = ryujinx_by_title.get(title, [])
-        if len(left_group) == 1 and len(right_group) == 1:
-            used_icloud.add(id(left_group[0]))
-            used_ryujinx.add(id(right_group[0]))
-            pairs.append(_make_pair(left_group[0], right_group[0]))
-
-    # Whatever is left: a save on one side only, or a real duplicate.
-    left_over = [item for item in icloud_saves if id(item) not in used_icloud]
-    right_over = [item for item in ryujinx_saves if id(item) not in used_ryujinx]
-    icloud_by_title = group(left_over, "title_key")
-    ryujinx_by_title = group(right_over, "title_key")
-    paired_titles = {pair.identity.title_id for pair in pairs}
-    for title in sorted(set(icloud_by_title) | set(ryujinx_by_title)):
-        left_group = icloud_by_title.get(title, [])
-        right_group = ryujinx_by_title.get(title, [])
-        if title in paired_titles:
-            # A second save folder for a game that is already paired. It is a
-            # leftover, not a second game, so it is reported and not listed.
-            sample = (left_group or right_group)[0]
-            problems.append(
-                f"{sample.game_name}: a second save folder was found and was "
-                "left alone. Only the paired copy is synced."
-            )
-            continue
-        if len(left_group) > 1 or len(right_group) > 1:
-            sample = (left_group or right_group)[0]
-            problems.append(
-                f"{sample.game_name} ({sample.identity.describe()}) appears more "
-                "than once on one side; those saves were left untouched."
-            )
-            continue
-        pairs.append(
-            _make_pair(
-                left_group[0] if left_group else None,
-                right_group[0] if right_group else None,
-            )
-        )
-
-    pairs.sort(key=lambda item: (item.game_name.lower(), item.identity.key))
-    return pairs, problems
-
-
-# iCloud does not overwrite a name it already has. It writes ``caption 2.jpg``
-# next to ``caption.jpg``, or ``ExtraData0(1)`` next to its header. Those copies
-# are not game data, and treating them as data made one side look newer than the
-# other. A name only counts as such a copy when its plain partner is right there.
-CONFLICT_NAME = re.compile(
-    r"^(?P<base>.+?)(?: \(\d+\)|\(\d+\)| \d+)(?P<ext>\.[^.]*)?$"
-)
-
-
 def is_header_name(name: str) -> bool:
     """True for a save header, including a renamed one such as ExtraData0(1)."""
     return name.startswith("ExtraData")
@@ -315,9 +151,224 @@ def has_content(location: SaveLocation) -> bool:
     real copy made a game look present on a device that never ran it.
     """
     try:
-        return any(True for _ in content_files(location.path))
+        return any(True for _ in content_files(location.path, icloud=True))
     except OSError:
         return False
+
+
+def scan_saves(
+    save_root: Path,
+    game_names: dict[str, str],
+    repair: bool = False,
+    quarantine_root: Path | None = None,
+) -> list[SaveLocation]:
+    SHAPE_CACHE.clear()
+    locations: list[SaveLocation] = []
+    if not save_root.is_dir():
+        return locations
+    for child in sorted(save_root.iterdir(), key=lambda item: item.name):
+        if not child.is_dir():
+            continue
+        try:
+            identity = read_save_identity(
+                child, repair=repair, quarantine_root=quarantine_root
+            )
+        except SaveIdentityError:
+            continue
+        unavailable = [
+            path.relative_to(child).as_posix()
+            for path in child.rglob("*")
+            if path.is_file() and is_cloud_placeholder(path)
+        ]
+        locations.append(
+            SaveLocation(
+                save_id=child.name,
+                path=child,
+                identity=identity,
+                game_name=game_names.get(identity.title_id, identity.title_id),
+                unavailable_files=unavailable,
+            )
+        )
+    return locations
+
+
+def _make_pair(
+    icloud: SaveLocation | None, ryujinx: SaveLocation | None
+) -> PairedSave:
+    """Build one pair. The Ryujinx identity is the state key, so the baseline
+    recorded before this version still matches."""
+    present = [item for item in (icloud, ryujinx) if item is not None]
+    identity = ryujinx.identity if ryujinx is not None else icloud.identity  # type: ignore[union-attr]
+    title_id = present[0].identity.title_id
+    named = [item.game_name for item in present if item.game_name != title_id]
+    game_name = named[0] if named else title_id
+    return PairedSave(
+        identity=identity,
+        game_name=game_name,
+        icloud=icloud,
+        ryujinx=ryujinx,
+    )
+
+
+@dataclass(frozen=True)
+class SaveShape:
+    """The files of a save, by relative name and size.
+
+    Two folders that hold the same game hold the same file names, whatever the
+    title id inside the header says. That is what the window compares.
+    """
+
+    sizes: dict[str, int]
+
+    @property
+    def names(self) -> set[str]:
+        return set(self.sizes)
+
+
+SHAPE_CACHE: dict[str, SaveShape] = {}
+
+
+def save_shape(location: SaveLocation) -> SaveShape:
+    """Read the file names and sizes of a save, once per folder path."""
+    cached = SHAPE_CACHE.get(str(location.path))
+    if cached is not None:
+        return cached
+    sizes: dict[str, int] = {}
+    for relative, path in content_files(location.path, icloud=True).items():
+        try:
+            sizes[relative] = path.stat().st_size
+        except OSError:
+            continue
+    shape = SaveShape(sizes=sizes)
+    SHAPE_CACHE[str(location.path)] = shape
+    return shape
+
+
+def _overlap(left: SaveShape, right: SaveShape) -> tuple[float, float]:
+    """How much two saves look alike: name overlap, and size agreement."""
+    left_names, right_names = left.names, right.names
+    if not left_names and not right_names:
+        return 0.0, 0.0
+    shared = left_names & right_names
+    union = left_names | right_names
+    jaccard = len(shared) / len(union) if union else 0.0
+    if not shared:
+        return 0.0, 0.0
+    same_size = sum(
+        1 for name in shared if left.sizes.get(name) == right.sizes.get(name)
+    )
+    return jaccard, same_size / len(shared)
+
+
+def _pair_score(cloud: SaveLocation, pc: SaveLocation) -> float | None:
+    """Score one possible pair, or None when the two saves are not the same.
+
+    The files decide first. The same game on both devices holds the same file
+    names, so a high name overlap with equal sizes is proof enough even when
+    the header title id differs or is missing. The title id is the fallback
+    when the files cannot tell, for example an empty save.
+    """
+    jaccard, size_agreement = _overlap(save_shape(cloud), save_shape(pc))
+    same_title = cloud.identity.title_id == pc.identity.title_id
+    content_proves = jaccard >= 0.9 and size_agreement >= 0.8
+    if not same_title and not content_proves:
+        return None
+    score = (2.0 if not same_title else 3.0) + jaccard
+    if cloud.identity.user_id == pc.identity.user_id:
+        score += 0.6
+    if cloud.identity.save_type == pc.identity.save_type:
+        score += 0.2
+    if cloud.identity.save_index == pc.identity.save_index:
+        score += 0.2
+    if jaccard >= 0.99 and size_agreement >= 1.0:
+        score += 0.4
+    return score
+
+
+def pair_saves(
+    icloud_saves: list[SaveLocation],
+    ryujinx_saves: list[SaveLocation],
+) -> tuple[list[PairedSave], list[str]]:
+    """Pair the two sides by comparing the files they hold.
+
+    MelonX and Ryujinx do not share a save id or a user id, and the save type
+    or the title id inside a header can differ. Comparing the file names and
+    sizes of the two folders is the direct answer: the same game on both
+    devices holds the same files. The title id is only a fallback.
+
+    Every possible pair is scored, then the best pairs are taken first. A save
+    with no good twin is still listed, so the window can show it and make the
+    missing folder.
+    """
+    problems: list[str] = []
+    scores: list[tuple[float, int, int]] = []
+    for cloud_index, cloud in enumerate(icloud_saves):
+        for pc_index, pc in enumerate(ryujinx_saves):
+            score = _pair_score(cloud, pc)
+            if score is not None:
+                scores.append((score, cloud_index, pc_index))
+    scores.sort(key=lambda item: (-item[0], item[1], item[2]))
+
+    used_cloud: set[int] = set()
+    used_pc: set[int] = set()
+    pairs: list[PairedSave] = []
+    for _score, cloud_index, pc_index in scores:
+        if cloud_index in used_cloud or pc_index in used_pc:
+            continue
+        used_cloud.add(cloud_index)
+        used_pc.add(pc_index)
+        pairs.append(_make_pair(icloud_saves[cloud_index], ryujinx_saves[pc_index]))
+
+    paired_titles: set[str] = set()
+    for pair in pairs:
+        if pair.icloud is not None:
+            paired_titles.add(pair.icloud.identity.title_id)
+        if pair.ryujinx is not None:
+            paired_titles.add(pair.ryujinx.identity.title_id)
+
+    leftovers: list[tuple[SaveLocation, bool]] = [
+        (save, True)
+        for index, save in enumerate(icloud_saves)
+        if index not in used_cloud
+    ] + [
+        (save, False)
+        for index, save in enumerate(ryujinx_saves)
+        if index not in used_pc
+    ]
+
+    by_title: dict[str, list[tuple[SaveLocation, bool]]] = defaultdict(list)
+    for save, is_cloud in leftovers:
+        by_title[save.identity.title_id].append((save, is_cloud))
+
+    for title in sorted(by_title):
+        group = by_title[title]
+        cloud_group = [save for save, is_cloud in group if is_cloud]
+        pc_group = [save for save, is_cloud in group if not is_cloud]
+        if title in paired_titles:
+            # A second folder for a game that is already paired. Report it and
+            # leave it out, so the game is not listed twice.
+            sample = group[0][0]
+            problems.append(
+                f"{sample.game_name}: a second save folder was found and was "
+                "left alone. Only the paired copy is synced."
+            )
+            continue
+        if len(cloud_group) > 1 or len(pc_group) > 1:
+            sample = group[0][0]
+            problems.append(
+                f"{sample.game_name} ({sample.identity.describe()}) appears more "
+                "than once on one side; those saves were left untouched."
+            )
+            continue
+        pairs.append(
+            _make_pair(
+                cloud_group[0] if cloud_group else None,
+                pc_group[0] if pc_group else None,
+            )
+        )
+
+    pairs.sort(key=lambda item: (item.game_name.lower(), item.identity.key))
+    return pairs, problems
 
 
 def hash_file(path: Path) -> str:

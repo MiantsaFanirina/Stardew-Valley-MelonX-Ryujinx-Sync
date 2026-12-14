@@ -231,6 +231,7 @@ def make_button(
         "primary": (ACCENT, "#ffffff", ACCENT_DARK, "#0b0d10", ACCENT),
         "secondary": (CARD_ALT, TEXT, "#242a34", TEXT, BORDER),
         "ghost": (BG, MUTED, CARD_ALT, TEXT, BG),
+        "flat": (CARD, MUTED, CARD_ALT, TEXT, CARD),
         "danger": (CARD, RED, RED_BG, RED, BORDER),
         "rail": (SIDEBAR_HOVER, SIDEBAR_TEXT, "#232833", "#ffffff", SIDEBAR_HOVER),
         "rail-exit": (SIDEBAR_HOVER, "#f0b4ae", "#3a2624", "#ffffff", SIDEBAR_HOVER),
@@ -258,6 +259,7 @@ def make_button(
         highlightcolor=ACCENT,
         takefocus=True,
     )
+    button._ss_kind = kind  # type: ignore[attr-defined]
     _bind_hover(button, normal_bg, hover_bg)
     return button
 
@@ -356,6 +358,150 @@ class ScrollFrame(tk.Frame):
 
     def _wheel(self, event: tk.Event) -> None:
         self.canvas.yview_scroll(int(-event.delta / 120), "units")
+
+
+class RailButton(tk.Canvas):
+    """One page button in the icon rail, with a drawn icon.
+
+    Glyph fonts are not reliable for these symbols on every Windows build, so
+    each icon is drawn with lines. That keeps the rail sharp at every scale.
+    """
+
+    WIDTH = 44
+    HEIGHT = 38
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        kind: str,
+        command: Callable[[], None],
+        hint: Callable[[str], None] | None = None,
+        label: str = "",
+    ) -> None:
+        super().__init__(
+            parent,
+            width=self.WIDTH,
+            height=self.HEIGHT,
+            bg=SIDEBAR,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        self.kind = kind
+        self.command = command
+        self.hint = hint
+        self.label = label
+        self.active = False
+        self.hovering = False
+        self.bind("<Button-1>", lambda _event: self.command())
+        self.bind("<Enter>", self._enter)
+        self.bind("<Leave>", self._leave)
+        self._draw()
+
+    def _enter(self, _event: object = None) -> None:
+        self.hovering = True
+        self._draw()
+        if self.hint is not None and self.label:
+            self.hint(self.label)
+
+    def _leave(self, _event: object = None) -> None:
+        self.hovering = False
+        self._draw()
+
+    def set_active(self, active: bool) -> None:
+        if self.active != active:
+            self.active = active
+            self._draw()
+
+    def _draw(self) -> None:
+        self.delete("all")
+        background = SIDEBAR
+        if self.active:
+            background = SIDEBAR_ACTIVE
+        elif self.hovering:
+            background = SIDEBAR_HOVER
+        colour = ACCENT_DARK if self.active else SIDEBAR_TEXT
+        radius = 9
+        x1, y1, x2, y2 = 3, 2, self.WIDTH - 3, self.HEIGHT - 2
+        self.create_polygon(
+            [
+                x1 + radius, y1, x2 - radius, y1, x2, y1 + radius,
+                x2, y2 - radius, x2 - radius, y2, x1 + radius, y2,
+                x1, y2 - radius, x1, y1 + radius,
+            ],
+            fill=background,
+            outline="",
+        )
+        self._icon(colour)
+
+    def _icon(self, colour: str) -> None:
+        width = 2
+        kind = self.kind
+        if kind == "home":
+            self.create_line(11, 20, 22, 10, 33, 20, fill=colour, width=width, capstyle="round")
+            self.create_line(14, 19, 14, 30, 30, 30, 30, 19, fill=colour, width=width, capstyle="round")
+            self.create_line(22, 24, 22, 30, fill=colour, width=width, capstyle="round")
+        elif kind == "library":
+            for left in (12, 23):
+                for top in (10, 21):
+                    self.create_rectangle(
+                        left, top, left + 8, top + 8, outline=colour, width=width
+                    )
+        elif kind == "activity":
+            for centre in (12, 20, 28):
+                self.create_line(12, centre, 32, centre, fill=colour, width=width, capstyle="round")
+                self.create_oval(10, centre - 1, 13, centre + 2, fill=colour, outline="")
+        elif kind == "backups":
+            self.create_rectangle(12, 12, 32, 30, outline=colour, width=width)
+            self.create_line(22, 27, 22, 17, fill=colour, width=width, capstyle="round")
+            self.create_line(18, 21, 22, 17, 26, 21, fill=colour, width=width, capstyle="round")
+        elif kind == "settings":
+            self.create_oval(13, 11, 31, 29, outline=colour, width=width)
+            self.create_oval(19, 17, 25, 23, outline=colour, width=width)
+        elif kind == "help":
+            self.create_oval(12, 10, 32, 30, outline=colour, width=width)
+            self.create_text(22, 21, text="?", fill=colour, font=(FONT, 9, "bold"))
+        elif kind == "tray":
+            self.create_rectangle(11, 13, 33, 27, outline=colour, width=width)
+            self.create_line(11, 20, 33, 20, fill=colour, width=width)
+        elif kind == "exit":
+            self.create_arc(13, 11, 31, 29, start=300, extent=300, style="arc", outline=colour, width=width)
+            self.create_line(22, 8, 22, 18, fill=colour, width=width, capstyle="round")
+
+
+class SearchBox(tk.Frame):
+    """An input with a quiet placeholder, so an empty field still says what it does."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        variable: tk.StringVar,
+        placeholder: str = "Search games",
+        width: int = 22,
+    ) -> None:
+        super().__init__(parent, bg=BG)
+        self.entry = make_entry(self, variable)
+        self.entry.configure(width=width)
+        self.entry.pack(fill="x", ipady=3)
+        self.hint = tk.Label(
+            self,
+            text=placeholder,
+            bg=CARD_ALT,
+            fg=FAINT,
+            font=(FONT, 10),
+            cursor="xterm",
+        )
+        self.hint.bind("<Button-1>", lambda _event: self.entry.focus_set())
+        self.entry.bind("<FocusIn>", self._refresh)
+        self.entry.bind("<FocusOut>", self._refresh)
+        variable.trace_add("write", lambda *_args: self._refresh())
+        self._refresh()
+
+    def _refresh(self, _event: object = None) -> None:
+        if self.entry.get():
+            self.hint.place_forget()
+        else:
+            self.hint.place(x=9, rely=0.5, anchor="w")
 
 
 class LogoMark(tk.Canvas):
@@ -542,10 +688,11 @@ class SwitchSyncApp:
 
         right = tk.Frame(body, bg=BG)
         right.pack(side="left", fill="both", expand=True)
+        # The busy bar appears only while a task runs, so an idle window never
+        # shows a stray coloured strip.
         self.progress = ttk.Progressbar(
             right, style="Busy.Horizontal.TProgressbar", mode="indeterminate", length=120
         )
-        self.progress.pack(side="top", fill="x")
         self.content = tk.Frame(right, bg=BG)
         self.content.pack(side="top", fill="both", expand=True)
 
@@ -572,50 +719,52 @@ class SwitchSyncApp:
             side="left", padx=(SPACE_SM, 0)
         )
 
-        self.chip_tray = _label(bar, "", size=8, color=MUTED, bg=BG)
-        self.chip_tray.pack(side="right", padx=(SPACE_SM, SPACE_XL))
-        self.chip_icloud = _label(bar, "", size=8, color=MUTED, bg=BG)
-        self.chip_icloud.pack(side="right", padx=SPACE_SM)
-        self.chip_ryujinx = _label(bar, "", size=8, color=MUTED, bg=BG)
-        self.chip_ryujinx.pack(side="right", padx=SPACE_SM)
-        self.chip_watcher = _label(bar, "", size=8, color=MUTED, bg=BG)
-        self.chip_watcher.pack(side="right", padx=SPACE_SM)
+        # Three live states, one shape: a coloured dot and a quiet word.
+        self.chips: dict[str, tuple[tk.Label, tk.Label]] = {}
+        for index, key in enumerate(("tray", "icloud", "ryujinx", "watcher")):
+            holder = tk.Frame(bar, bg=BG)
+            holder.pack(side="right", padx=(SPACE_MD, SPACE_XL if index == 0 else 0))
+            dot = tk.Label(holder, text="●", bg=BG, fg=FAINT, font=(FONT, 7))
+            dot.pack(side="left", padx=(0, 5))
+            text = tk.Label(holder, text="", bg=BG, fg=MUTED, font=(FONT, 8))
+            text.pack(side="left")
+            self.chips[key] = (dot, text)
 
     def _build_rail(self, parent: tk.Misc) -> None:
-        rail = tk.Frame(parent, bg=SIDEBAR, width=64)
+        rail = tk.Frame(parent, bg=SIDEBAR, width=60)
         rail.pack(side="left", fill="y")
         rail.pack_propagate(False)
 
-        for key, label, icon in PAGES:
-            row = tk.Frame(rail, bg=SIDEBAR, cursor="hand2")
-            row.pack(fill="x", padx=SPACE_SM, pady=2)
-            glyph = _label(row, icon, size=15, color=SIDEBAR_TEXT, bg=SIDEBAR, anchor="center")
-            glyph.pack(fill="x", pady=9)
-            for widget in (row, glyph):
-                widget.bind("<Button-1>", lambda _e, name=key: self.show_page(name))
-                widget.bind("<Enter>", lambda _e, text=label: self._hover_hint(text))
-            self.nav_buttons[key] = row
-            self.nav_icons[key] = glyph
+        for key, label, _icon in PAGES:
+            button = RailButton(
+                rail,
+                key,
+                lambda name=key: self.show_page(name),
+                hint=self._hover_hint,
+                label=label,
+            )
+            button.pack(pady=2)
+            self.nav_buttons[key] = button  # type: ignore[assignment]
 
         bottom = tk.Frame(rail, bg=SIDEBAR)
         bottom.pack(side="bottom", fill="x", pady=SPACE_MD)
-        hide_row = tk.Frame(bottom, bg=SIDEBAR, cursor="hand2")
-        hide_row.pack(fill="x")
-        hide_icon = _label(hide_row, "▭", size=13, color=SIDEBAR_FAINT, bg=SIDEBAR, anchor="center")
-        hide_icon.pack(fill="x", pady=7)
-        for widget in (hide_row, hide_icon):
-            widget.bind("<Button-1>", lambda _e: self._hide_or_minimize())
-            widget.bind("<Enter>", lambda _e: self._hover_hint("Hide to tray"))
-        exit_row = tk.Frame(bottom, bg=SIDEBAR, cursor="hand2")
-        exit_row.pack(fill="x")
-        exit_icon = _label(exit_row, "⏻", size=13, color="#c98b86", bg=SIDEBAR, anchor="center")
-        exit_icon.pack(fill="x", pady=7)
-        for widget in (exit_row, exit_icon):
-            widget.bind("<Button-1>", lambda _e: self._exit_app())
-            widget.bind("<Enter>", lambda _e: self._hover_hint("Exit SwitchSync"))
+        RailButton(
+            bottom,
+            "tray",
+            self._hide_or_minimize,
+            hint=self._hover_hint,
+            label="Hide to tray",
+        ).pack(pady=2)
+        RailButton(
+            bottom,
+            "exit",
+            self._exit_app,
+            hint=self._hover_hint,
+            label="Exit SwitchSync",
+        ).pack(pady=2)
 
     def _hover_hint(self, text: str) -> None:
-        self._set_status(f"{text}  ·  Home, Library, Activity, Backups, Settings, Help")
+        self._set_status(text)
 
     def show_page(self, name: str) -> None:
         if name not in self.pages:
@@ -627,12 +776,7 @@ class SwitchSyncApp:
             else:
                 page.pack_forget()
         for key, _label_text, _icon in PAGES:
-            active = key == name
-            self.nav_buttons[key].configure(bg=SIDEBAR_ACTIVE if active else SIDEBAR)
-            self.nav_icons[key].configure(
-                bg=SIDEBAR_ACTIVE if active else SIDEBAR,
-                fg=ACCENT_DARK if active else SIDEBAR_TEXT,
-            )
+            self.nav_buttons[key].set_active(key == name)  # type: ignore[attr-defined]
         if name == "backups":
             self.refresh_backups()
         elif name == "activity":
@@ -681,6 +825,7 @@ class SwitchSyncApp:
             except Exception:
                 pass
             try:
+                self.progress.pack(side="top", fill="x", before=self.content)
                 self.progress.start(12)
             except Exception:
                 pass
@@ -705,6 +850,7 @@ class SwitchSyncApp:
             pass
         try:
             self.progress.stop()
+            self.progress.pack_forget()
         except Exception:
             pass
 
@@ -780,7 +926,7 @@ class SwitchSyncApp:
         self.hero_meta.pack(anchor="w")
         self.hero_text = _label(hero_info, "", size=9, color=MUTED, bg=CARD, wraplength=360)
         self.hero_text.pack(anchor="w", pady=(SPACE_SM, 0), fill="x")
-        self.hero_paths = _label(hero_info, "", size=8, color=FAINT, bg=CARD, wraplength=360)
+        self.hero_paths = _label(hero_info, "", size=8, color=MUTED, bg=CARD, wraplength=360)
         self.hero_paths.pack(anchor="w", pady=(SPACE_SM, 0))
 
         hero_actions = tk.Frame(hero, bg=CARD)
@@ -801,26 +947,41 @@ class SwitchSyncApp:
         self.service_sub = _label(controls, "", size=8, color=MUTED, bg=CARD, wraplength=280)
         self.service_sub.pack(anchor="w", pady=(0, SPACE_MD))
 
+        # Every row holds two buttons of the same width, so the edge lines up.
         control_row = tk.Frame(controls, bg=CARD)
         control_row.pack(fill="x")
         self.btn_start = make_button(control_row, "Start sync", self.start_sync, "secondary")
+        self.btn_start.configure(width=12)
         self.btn_start.pack(side="left")
         self.btn_stop = make_button(control_row, "Stop", self.stop_sync, "secondary")
+        self.btn_stop.configure(width=12)
         self.btn_stop.pack(side="left", padx=(SPACE_SM, 0))
 
         control_row2 = tk.Frame(controls, bg=CARD)
         control_row2.pack(fill="x", pady=(SPACE_SM, 0))
         self.btn_check = make_button(control_row2, "Check now", self.check_now, "secondary")
+        self.btn_check.configure(width=12)
         self.btn_check.pack(side="left")
         self.btn_sync = make_button(control_row2, "Sync now", self.sync_now, "primary")
+        self.btn_sync.configure(width=12)
         self.btn_sync.pack(side="left", padx=(SPACE_SM, 0))
 
         control_row3 = tk.Frame(controls, bg=CARD)
         control_row3.pack(fill="x", pady=(SPACE_SM, 0))
-        make_button(control_row3, "Rescan games", self.rescan_games, "secondary").pack(side="left")
-        make_button(control_row3, "Library", lambda: self.show_page("library"), "ghost").pack(
-            side="left", padx=(SPACE_SM, 0)
-        )
+        rescan = make_button(control_row3, "Rescan games", self.rescan_games, "secondary")
+        rescan.configure(width=12)
+        rescan.pack(side="left")
+        library = make_button(control_row3, "Library", lambda: self.show_page("library"), "flat")
+        library.configure(width=12)
+        library.pack(side="left", padx=(SPACE_SM, 0))
+        _label(
+            controls,
+            "Ryujinx must be closed to copy a save.",
+            size=8,
+            color=FAINT,
+            bg=CARD,
+            wraplength=280,
+        ).pack(anchor="w", pady=(SPACE_MD, 0))
 
         # -- activity
         activity_card, activity = card(page, padding=SPACE_MD)
@@ -875,12 +1036,10 @@ class SwitchSyncApp:
 
         make_button(controls, "Rescan games", self.rescan_games, "secondary").pack(side="right")
         self.games_filter_hint = _label(controls, "", size=8, color=FAINT, bg=BG)
-        self.games_filter_hint.pack(side="right", padx=(SPACE_SM, SPACE_SM))
+        self.games_filter_hint.pack(side="right", padx=(SPACE_SM, SPACE_MD))
         self.var_games_filter = tk.StringVar()
         self.var_games_filter.trace_add("write", lambda *_a: self._apply_games_filter())
-        search = make_entry(controls, self.var_games_filter)
-        search.configure(width=20)
-        search.pack(side="right", ipady=4)
+        SearchBox(controls, self.var_games_filter, "Search a game", width=20).pack(side="right")
 
         body = tk.Frame(page, bg=BG)
         body.grid(row=2, column=0, sticky="nsew", padx=SPACE_XL, pady=(0, SPACE_LG))
@@ -890,7 +1049,12 @@ class SwitchSyncApp:
         wall_card, wall = card(body, padding=SPACE_SM)
         wall_card.grid(row=0, column=0, sticky="nsew", padx=(0, SPACE_MD))
         self.games_grid = GameCardGrid(
-            wall, self._select_game, self._cover_for, self._open_game_folder
+            wall,
+            self._select_game,
+            self._cover_for,
+            self._open_game_folder,
+            icon_for=self._icon_for,
+            subtitle_for=self._subtitle_for,
         )
         self.games_grid.pack(fill="both", expand=True)
         self.games_empty = _label(
@@ -911,7 +1075,7 @@ class SwitchSyncApp:
         self.drawer_cover = tk.Label(
             drawer, bg=SLATE_BG, fg=FAINT, font=(FONT, 16, "bold"), width=10, height=8
         )
-        self.drawer_cover.pack(anchor="w", pady=(SPACE_SM, SPACE_SM))
+        self.drawer_cover.pack(anchor="w", pady=(SPACE_SM, SPACE_MD))
         self.drawer_name = _label(drawer, "No game selected", size=13, bold=True, bg=CARD, wraplength=286)
         self.drawer_name.pack(anchor="w")
         self.drawer_pill = _label(drawer, "-", size=9, bold=True, color=MUTED, bg=SLATE_BG)
@@ -920,11 +1084,11 @@ class SwitchSyncApp:
         self.drawer_meta.pack(anchor="w")
         self.drawer_text = _label(drawer, "", size=9, color=MUTED, bg=CARD, wraplength=286)
         self.drawer_text.pack(anchor="w", pady=(SPACE_SM, 0), fill="x")
-        self.drawer_icloud = _label(drawer, "", size=8, color=FAINT, bg=CARD, wraplength=286, anchor="w")
+        self.drawer_icloud = _label(drawer, "", size=8, color=MUTED, bg=CARD, wraplength=286, anchor="w")
         self.drawer_icloud.pack(anchor="w", pady=(SPACE_SM, 0), fill="x")
-        self.drawer_pc = _label(drawer, "", size=8, color=FAINT, bg=CARD, wraplength=286, anchor="w")
+        self.drawer_pc = _label(drawer, "", size=8, color=MUTED, bg=CARD, wraplength=286, anchor="w")
         self.drawer_pc.pack(anchor="w", fill="x")
-        self.drawer_sync = _label(drawer, "", size=8, color=FAINT, bg=CARD, wraplength=286)
+        self.drawer_sync = _label(drawer, "", size=8, color=MUTED, bg=CARD, wraplength=286)
         self.drawer_sync.pack(anchor="w", pady=(SPACE_SM, 0), fill="x")
 
         drawer_actions = tk.Frame(drawer, bg=CARD)
@@ -1051,6 +1215,11 @@ class SwitchSyncApp:
             self.drawer_open,
         ):
             button.configure(state=state)
+            if getattr(button, "_ss_kind", "") == "primary":
+                background = ACCENT if enabled else CARD_ALT
+                button.configure(bg=background, fg="#ffffff" if enabled else FAINT)
+                button._ss_normal = background  # type: ignore[attr-defined]
+                button._ss_hover = ACCENT_DARK if enabled else CARD_ALT  # type: ignore[attr-defined]
 
     def _update_detail(self) -> None:
         status = self._current_game()
@@ -1338,7 +1507,6 @@ class SwitchSyncApp:
         art_row.pack(fill="x")
         _label(art_row, "API KEY", size=8, bold=True, color=MUTED, bg=CARD).pack(side="left")
         art_entry = make_entry(art_row, self.var_griddb)
-        art_entry.configure(show="•")
         art_entry.pack(side="left", fill="x", expand=True, padx=(SPACE_LG, 0), ipady=5)
         art_link = _label(
             art_inner,
@@ -1722,12 +1890,13 @@ class SwitchSyncApp:
         )
         _label(
             what_inner,
-            "SwitchSync names each save by the title id inside it. Ryujinx supplies a name, "
-            "and a small title list supplies one for saves that arrive from the phone. "
-            "When Ryujinx opens it pulls a newer iCloud save; while Ryujinx runs it touches "
-            "nothing; when Ryujinx closes it pushes a newer PC save back to iCloud. Every "
-            "replaced save is backed up first, and every copy is checked with SHA-256.",
-            size=10,
+            "SwitchSync pairs a save by comparing the files on both sides: the same game "
+            "holds the same file names, so the two folders pair even when the header or the "
+            "user id differs. Ryujinx supplies the game name. When Ryujinx opens it pulls a "
+            "newer iCloud save; while Ryujinx runs it touches nothing; when Ryujinx closes it "
+            "pushes a newer PC save back to iCloud. Every replaced save is backed up first, "
+            "and every copy is checked with SHA-256.",
+            size=9,
             color=MUTED,
             bg=CARD,
             wraplength=940,
@@ -1806,8 +1975,13 @@ class SwitchSyncApp:
 
     # -------------------------------------------- live state and sync actions
 
-    def _set_chip(self, widget: tk.Label, ok: bool, text: str, colour: str = GREEN) -> None:
-        widget.configure(text=f"● {text}", fg=colour if ok else FAINT)
+    def _set_chip(self, key: str, text: str, colour: str) -> None:
+        holder = self.chips.get(key)
+        if holder is None:
+            return
+        dot, label = holder
+        dot.configure(fg=colour)
+        label.configure(text=text)
 
     def _refresh_live(self) -> None:
         self.service_running = single_instance_exists()
@@ -1817,23 +1991,24 @@ class SwitchSyncApp:
             self.task_exists_cache = task_exists()
             self.last_task_check = now
 
-        self._set_chip(self.chip_watcher, self.service_running, "Syncing" if self.service_running else "Not syncing")
         self._set_chip(
-            self.chip_ryujinx,
-            self.ryujinx_running,
+            "watcher",
+            "Syncing" if self.service_running else "Not syncing",
+            GREEN if self.service_running else FAINT,
+        )
+        self._set_chip(
+            "ryujinx",
             "Ryujinx open" if self.ryujinx_running else "Ryujinx closed",
-            AMBER,
+            AMBER if self.ryujinx_running else FAINT,
         )
         snapshot = self.snapshot
-        if snapshot.error:
-            self._set_chip(self.chip_icloud, False, "iCloud missing", RED)
-        else:
-            self._set_chip(self.chip_icloud, True, "iCloud ready")
         self._set_chip(
-            self.chip_tray,
-            _TRAY_AVAILABLE,
-            "Tray active" if _TRAY_AVAILABLE else "No tray",
-            MUTED,
+            "icloud",
+            "iCloud missing" if snapshot.error else "iCloud ready",
+            RED if snapshot.error else GREEN,
+        )
+        self._set_chip(
+            "tray", "Tray active" if _TRAY_AVAILABLE else "No tray", FAINT
         )
 
         self.service_value.configure(
@@ -1944,15 +2119,26 @@ class SwitchSyncApp:
         snapshot = result
         assert isinstance(snapshot, Snapshot)
         self.snapshot = snapshot
-        self._fill_games()
         self._refresh_live()
         self.refresh_log(force=True)
+        # Covers first, so the wall draws with artwork instead of initials.
         self._load_covers(snapshot.games)
+        self._fill_games()
 
     # --------------------------------------------------------------- artwork
 
     def _cover_for(self, game_name: str) -> object:
         return self._covers.get(game_name)
+
+    def _icon_for(self, game_name: str) -> object:
+        return self._icons.get(game_name)
+
+    def _subtitle_for(self, game: GameStatus) -> str:
+        """Say which save this is when a game owns more than one."""
+        saves = [item for item in self.snapshot.games if item.game_name == game.game_name]
+        if len(saves) < 2:
+            return ""
+        return f"{game.save_type} save · index {game.save_index}"
 
     def _photo(self, path: Path, width: int, height: int) -> object:
         if Image is None or ImageOps is None or ImageTk is None:

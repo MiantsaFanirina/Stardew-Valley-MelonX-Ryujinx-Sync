@@ -1,9 +1,8 @@
 """The game wall: a scrollable grid of cover cards.
 
-The old window listed games in a table. A table answers "what is the state",
-but not "which game is this". Each card here shows the SteamGridDB cover, the
-title, a state pill, and which side holds the save, so a missing side is
-visible at a glance.
+A table answers "what is the state". A card answers "which game is this".
+Each card shows the SteamGridDB cover, the real game icon, the title, a state
+pill, and which side holds the save, so a missing side is visible at a glance.
 
 The grid re-flows to the window width, so it works at 100% to 200% display
 scaling and at any window size.
@@ -31,7 +30,6 @@ from .theme import (
     ACCENT,
     AMBER,
     AMBER_BG,
-    BG,
     BLUE,
     BLUE_BG,
     BORDER,
@@ -42,7 +40,6 @@ from .theme import (
     GREEN,
     GREEN_BG,
     MUTED,
-    RED,
     RED_BG,
     SLATE_BG,
     SPACE_SM,
@@ -50,8 +47,8 @@ from .theme import (
     TEXT,
 )
 
-COVER_WIDTH = 116
-COVER_HEIGHT = 174
+COVER_WIDTH = 132
+COVER_HEIGHT = 198
 CARD_WIDTH = COVER_WIDTH + SPACE_SM * 2
 CARD_PAD = SPACE_SM
 
@@ -88,22 +85,33 @@ class GameCardGrid(tk.Frame):
         on_select: Callable[[str], None],
         image_for: Callable[[str], object],
         on_open: Callable[[str], None] | None = None,
+        icon_for: Callable[[str], object] | None = None,
+        subtitle_for: Callable[[GameStatus], str] | None = None,
     ) -> None:
         super().__init__(parent, bg=CARD)
         self.on_select = on_select
         self.image_for = image_for
+        self.icon_for = icon_for
+        self.subtitle_for = subtitle_for
         self.on_open = on_open
         self.selected_key = ""
         self._images: dict[str, object] = {}
-        self._buttons: dict[str, tk.Frame] = {}
+        self._cards: dict[str, tk.Frame] = {}
         self._games: list[GameStatus] = []
         self._columns = 4
 
         self.canvas = tk.Canvas(self, bg=CARD, highlightthickness=0, bd=0)
         self.scrollbar = tk.Scrollbar(
-            self, orient="vertical", command=self.canvas.yview, width=10,
-            bg=CARD, troughcolor=CARD, activebackground=CARD_ALT,
-            relief="flat", bd=0, highlightthickness=0,
+            self,
+            orient="vertical",
+            command=self.canvas.yview,
+            width=10,
+            bg=CARD,
+            troughcolor=CARD,
+            activebackground=CARD_ALT,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
         )
         self.inner = tk.Frame(self.canvas, bg=CARD)
         self._window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
@@ -147,14 +155,16 @@ class GameCardGrid(tk.Frame):
         self.selected_key = selected
         for child in self.inner.winfo_children():
             child.destroy()
-        self._buttons.clear()
+        self._cards.clear()
+        self._images.clear()
         if not games:
             self._columns = 1
             self._on_inner()
             return
         for game in games:
-            self._buttons[game.identity_key] = self._make_card(game)
-        self._columns = max(1, self.canvas.winfo_width() // CARD_WIDTH) or 1
+            self._cards[game.identity_key] = self._make_card(game)
+        width = self.canvas.winfo_width()
+        self._columns = max(1, width // CARD_WIDTH) if width > 1 else 4
         self._layout()
         self._on_inner()
         self.highlight(self.selected_key)
@@ -164,7 +174,7 @@ class GameCardGrid(tk.Frame):
         for index in range(columns):
             self.inner.grid_columnconfigure(index, weight=1, uniform="cards")
         for index, game in enumerate(self._games):
-            card = self._buttons.get(game.identity_key)
+            card = self._cards.get(game.identity_key)
             if card is None:
                 continue
             row, column = divmod(index, columns)
@@ -180,60 +190,93 @@ class GameCardGrid(tk.Frame):
             cursor="hand2",
             takefocus=True,
         )
-        cover = tk.Label(card, bg=CARD_ALT, bd=0, highlightthickness=0)
+
+        cover = tk.Label(card, bg=SLATE_BG, bd=0, highlightthickness=0)
         image = self.image_for(game.game_name)
         if image is not None:
             self._images[game.identity_key] = image
-            cover.configure(image=image)
+            cover.configure(image=image, width=COVER_WIDTH, height=COVER_HEIGHT)
         else:
             cover.configure(
                 text=_initials(game.game_name),
                 fg=FAINT,
                 font=(FONT, 22, "bold"),
-                width=8,
-                height=6,
-                bg=SLATE_BG,
+                width=COVER_WIDTH,
+                height=COVER_HEIGHT,
             )
-        cover.pack(padx=SPACE_SM, pady=(SPACE_SM, SPACE_XS))
+        cover.pack(padx=SPACE_SM, pady=(SPACE_SM, SPACE_SM))
         cover.configure(cursor="hand2")
 
-        title = _short(game.game_name, 26)
+        # Two lines of title, full width, so a long name is not cut in half.
         name = tk.Label(
             card,
-            text=title,
+            text=_two_lines(game.game_name, 24),
             bg=CARD_ALT,
             fg=TEXT,
             font=(FONT, 9, "bold"),
             anchor="w",
             justify="left",
+            height=2,
             wraplength=CARD_WIDTH - SPACE_SM * 2,
             cursor="hand2",
         )
         name.pack(fill="x", padx=SPACE_SM)
 
+        subtitle = ""
+        if self.subtitle_for is not None:
+            subtitle = self.subtitle_for(game)
+        # The line is always reserved, so every card in a row has one height.
+        sub = tk.Label(
+            card,
+            text=subtitle or " ",
+            bg=CARD_ALT,
+            fg=FAINT,
+            font=(FONT, 8),
+            anchor="w",
+            height=1,
+            cursor="hand2",
+        )
+        sub.pack(fill="x", padx=SPACE_SM)
+
+        status_row = tk.Frame(card, bg=CARD_ALT)
+        status_row.pack(fill="x", padx=SPACE_SM, pady=(SPACE_XS, 0))
+        icon_image = self.icon_for(game.game_name) if self.icon_for else None
+        if icon_image is not None:
+            self._images[game.identity_key + ":icon"] = icon_image
+            icon = tk.Label(status_row, image=icon_image, bg=CARD_ALT, bd=0)
+            icon.pack(side="left", padx=(0, SPACE_XS))
+            icon.bind("<Button-1>", lambda _e, key=game.identity_key: self._click(key))
+        else:
+            icon = None
+
         pill_bg, pill_fg = state_colours(game.state)
         pill = tk.Label(
-            card,
+            status_row,
             text=state_label(game.state),
             bg=pill_bg,
             fg=pill_fg,
             font=(FONT, 8, "bold"),
             anchor="w",
             padx=6,
+            cursor="hand2",
         )
-        pill.pack(anchor="w", padx=SPACE_SM, pady=(SPACE_XS, 2))
+        pill.pack(side="left")
 
         sides = tk.Label(
             card,
             text=_side_line(game),
             bg=CARD_ALT,
-            fg=FAINT if game.paired else BLUE,
+            fg=MUTED if game.paired else BLUE,
             font=(FONT, 8),
             anchor="w",
+            cursor="hand2",
         )
-        sides.pack(fill="x", padx=SPACE_SM, pady=(0, SPACE_SM))
+        sides.pack(fill="x", padx=SPACE_SM, pady=(SPACE_XS, SPACE_SM))
 
-        for widget in (card, cover, name, pill, sides):
+        widgets = [card, cover, name, sub, status_row, pill, sides]
+        if icon is not None:
+            widgets.append(icon)
+        for widget in widgets:
             widget.bind("<Button-1>", lambda _e, key=game.identity_key: self._click(key))
             if self.on_open is not None:
                 widget.bind(
@@ -252,10 +295,9 @@ class GameCardGrid(tk.Frame):
 
     def highlight(self, key: str) -> None:
         self.selected_key = key
-        for card_key, card in self._buttons.items():
+        for card_key, card in self._cards.items():
             card.configure(
                 highlightbackground=ACCENT if card_key == key else BORDER,
-                bg=CARD_ALT,
             )
 
     def select_first(self) -> str:
@@ -278,12 +320,27 @@ def _initials(name: str) -> str:
     return (words[0][0] + words[1][0]).upper()
 
 
-def _short(text: str, limit: int) -> str:
+def _two_lines(text: str, limit: int) -> str:
+    """Break a long title on a word, and cut a third line with an ellipsis."""
     text = text.strip()
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+    if len(text) <= limit:
+        return text
+    cut = text.rfind(" ", 0, limit + 1)
+    if cut < limit // 2:
+        cut = limit
+    first, rest = text[:cut].rstrip(), text[cut:].strip()
+    if len(rest) <= limit:
+        return first + "\n" + rest
+    cut2 = rest.rfind(" ", 0, limit + 1)
+    if cut2 < limit // 2:
+        cut2 = limit
+    second = rest[:cut2].rstrip()
+    if len(rest) > len(second):
+        second = second[: limit - 1].rstrip() + "…"
+    return first + "\n" + second
 
 
 def _side_line(game: GameStatus) -> str:
-    cloud = "iCloud ✓" if game.icloud_path else "iCloud ✕"
-    pc = "PC ✓" if game.ryujinx_path else "PC ✕"
-    return f"{cloud}   {pc}"
+    cloud = "iCloud  ✓" if game.icloud_path else "iCloud  ✕"
+    pc = "PC  ✓" if game.ryujinx_path else "PC  ✕"
+    return f"{cloud}      {pc}"
