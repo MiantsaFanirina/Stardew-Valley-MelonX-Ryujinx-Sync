@@ -117,7 +117,7 @@ def classify(
     return "push" if ryujinx_changed else "icloud_ahead"
 
 
-def newest_mtime(save_dir: Path) -> float:
+def newest_mtime(save_dir: Path, icloud: bool = False) -> float:
     """Newest write time of the files in a save, read one by one.
 
     The folder time is not a reliable answer. iCloud on Windows rewrites the
@@ -127,7 +127,7 @@ def newest_mtime(save_dir: Path) -> float:
     content. The folder time is used only when the folder holds no file.
     """
     times: list[float] = []
-    for path in content_files(save_dir).values():
+    for path in content_files(save_dir, icloud=icloud).values():
         try:
             times.append(path.stat().st_mtime)
         except OSError:
@@ -238,7 +238,7 @@ def inspect_pair(
             ryujinx_save_id=pair.ryujinx.save_id,
         )
     try:
-        icloud_hashes = hash_tree(content_files(pair.icloud.path))
+        icloud_hashes = hash_tree(content_files(pair.icloud.path, icloud=True))
         ryujinx_hashes = hash_tree(content_files(pair.ryujinx.path))
     except CloudFileUnavailable as exc:
         return Plan(
@@ -258,7 +258,7 @@ def inspect_pair(
             icloud_save_id=pair.icloud.save_id,
             ryujinx_save_id=pair.ryujinx.save_id,
         )
-    icloud_time = newest_mtime(pair.icloud.path)
+    icloud_time = newest_mtime(pair.icloud.path, icloud=True)
     ryujinx_time = newest_mtime(pair.ryujinx.path)
     newest = "ryujinx" if ryujinx_time > icloud_time else "icloud"
     action = classify(icloud_hashes, ryujinx_hashes, baseline, event, newest)
@@ -388,6 +388,7 @@ def transfer(
     slug: str,
     keep: int,
     minimum_free: int,
+    source_is_icloud: bool = False,
 ) -> tuple[list[str], Path]:
     """Make the destination save match the source.
 
@@ -395,7 +396,7 @@ def transfer(
     written first. If verification fails, that backup is copied back. Files
     removed from the live save remain in the backup.
     """
-    source_files = files_to_transfer(source)
+    source_files = files_to_transfer(source, icloud=source_is_icloud)
     needed = sum(path.stat().st_size for path in source_files.values())
     if free_bytes(destination) < needed + minimum_free:
         raise SyncIOError(
@@ -440,14 +441,19 @@ def hash_tree_one(path: Path) -> str:
     return hash_file(path)
 
 
-def seed_folder(source: Path, destination: Path, minimum_free: int) -> list[str]:
+def seed_folder(
+    source: Path,
+    destination: Path,
+    minimum_free: int,
+    source_is_icloud: bool = False,
+) -> list[str]:
     """Create ``destination`` as a full copy of ``source``.
 
     Nothing was there before, so a failure removes the new folder again.
     """
     if destination.exists():
         raise SyncIOError(f"{destination.name} already exists and was left alone")
-    source_files = files_to_transfer(source)
+    source_files = files_to_transfer(source, icloud=source_is_icloud)
     needed = sum(path.stat().st_size for path in source_files.values())
     if free_bytes(destination.parent) < needed + minimum_free:
         raise SyncIOError(
@@ -493,11 +499,16 @@ def execute_plan(
         destination = Path(plan.new_save_path)
         if not write:
             logger.log(f"{plan.game_name}: dry run, no files copied.")
-            for relative in sorted(files_to_transfer(source)):
+            for relative in sorted(files_to_transfer(source, icloud=pair.icloud is not None and source == pair.icloud.path)):
                 logger.log(f"{plan.game_name}: would copy {relative}.")
             return plan
         try:
-            written = seed_folder(source, destination, minimum_free)
+            written = seed_folder(
+                source,
+                destination,
+                minimum_free,
+                source_is_icloud=pair.icloud is not None and source == pair.icloud.path,
+            )
         except (SyncIOError, OSError) as exc:
             logger.log(
                 f"{plan.game_name}: could not create {destination.name} and nothing was changed. {exc}"
@@ -513,7 +524,7 @@ def execute_plan(
         created_icloud = pair.icloud is None
         icloud_path = destination if created_icloud else pair.icloud.path
         ryujinx_path = pair.ryujinx.path if created_icloud else destination
-        icloud_hashes = hash_tree(content_files(icloud_path))
+        icloud_hashes = hash_tree(content_files(icloud_path, icloud=True))
         ryujinx_hashes = hash_tree(content_files(ryujinx_path))
         created = Plan(
             identity_key=plan.identity_key,
@@ -578,7 +589,8 @@ def execute_plan(
             f"from Ryujinx save {pair.ryujinx.save_id}."
         )
 
-    planned = sorted(files_to_transfer(source))
+    source_is_icloud = plan.action == "pull"
+    planned = sorted(files_to_transfer(source, icloud=source_is_icloud))
     if not write:
         logger.log(f"{plan.game_name}: dry run, no files copied.")
         for relative in planned:
@@ -594,6 +606,7 @@ def execute_plan(
             slug,
             keep,
             minimum_free,
+            source_is_icloud=source_is_icloud,
         )
     except (SyncIOError, OSError) as exc:
         logger.log(f"{plan.game_name}: synchronization failed and the previous save was kept. {exc}")
@@ -606,7 +619,7 @@ def execute_plan(
             ryujinx_save_id=plan.ryujinx_save_id,
         )
 
-    icloud_hashes = hash_tree(content_files(pair.icloud.path))
+    icloud_hashes = hash_tree(content_files(pair.icloud.path, icloud=True))
     ryujinx_hashes = hash_tree(content_files(pair.ryujinx.path))
     if icloud_hashes != ryujinx_hashes:
         logger.log(f"{plan.game_name}: copies differ after transfer. Check the backup.")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import re
 from collections import defaultdict
 from ctypes import wintypes
 from dataclasses import dataclass, field
@@ -224,9 +225,19 @@ def pair_saves(
     right_over = [item for item in ryujinx_saves if id(item) not in used_ryujinx]
     icloud_by_title = group(left_over, "title_key")
     ryujinx_by_title = group(right_over, "title_key")
+    paired_titles = {pair.identity.title_id for pair in pairs}
     for title in sorted(set(icloud_by_title) | set(ryujinx_by_title)):
         left_group = icloud_by_title.get(title, [])
         right_group = ryujinx_by_title.get(title, [])
+        if title in paired_titles:
+            # A second save folder for a game that is already paired. It is a
+            # leftover, not a second game, so it is reported and not listed.
+            sample = (left_group or right_group)[0]
+            problems.append(
+                f"{sample.game_name}: a second save folder was found and was "
+                "left alone. Only the paired copy is synced."
+            )
+            continue
         if len(left_group) > 1 or len(right_group) > 1:
             sample = (left_group or right_group)[0]
             problems.append(
@@ -245,18 +256,68 @@ def pair_saves(
     return pairs, problems
 
 
-def content_files(save_dir: Path) -> dict[str, Path]:
+# iCloud does not overwrite a name it already has. It writes ``caption 2.jpg``
+# next to ``caption.jpg``, or ``ExtraData0(1)`` next to its header. Those copies
+# are not game data, and treating them as data made one side look newer than the
+# other. A name only counts as such a copy when its plain partner is right there.
+CONFLICT_NAME = re.compile(
+    r"^(?P<base>.+?)(?: \(\d+\)|\(\d+\)| \d+)(?P<ext>\.[^.]*)?$"
+)
+
+
+def is_header_name(name: str) -> bool:
+    """True for a save header, including a renamed one such as ExtraData0(1)."""
+    return name.startswith("ExtraData")
+
+
+def conflict_base(relative: str) -> str | None:
+    """The plain name an iCloud conflict copy shadows, or None."""
+    folder, _, name = relative.rpartition("/")
+    match = CONFLICT_NAME.match(name)
+    if match is None:
+        return None
+    base = f"{match.group('base')}{match.group('ext') or ''}"
+    return f"{folder}/{base}" if folder else base
+
+
+def drop_conflict_copies(files: dict[str, Path]) -> dict[str, Path]:
+    """Remove iCloud copies whose plain partner is in the same folder."""
+    names = set(files)
+    return {
+        relative: path
+        for relative, path in files.items()
+        if conflict_base(relative) not in names
+    }
+
+
+def content_files(save_dir: Path, icloud: bool = False) -> dict[str, Path]:
     """Game files inside a save, relative to the save-id folder.
 
     Commit directories ``0`` and ``1`` are included. The lock file and the
-    ExtraData headers are not.
+    ExtraData headers are not. With ``icloud``, copies that iCloud made to
+    avoid overwriting a name are left out too.
     """
     files: dict[str, Path] = {}
     for path in save_dir.rglob("*"):
-        if not path.is_file() or path.name in SKIP_NAMES or path.name in HEADER_NAMES:
+        if not path.is_file() or path.name in SKIP_NAMES or is_header_name(path.name):
             continue
         files[path.relative_to(save_dir).as_posix()] = path
+    if icloud:
+        files = drop_conflict_copies(files)
     return files
+
+
+def has_content(location: SaveLocation) -> bool:
+    """True when the save folder holds game files, not only a header.
+
+    A folder with an ExtraData header and nothing else is not a save: it is a
+    leftover from a folder that was made but never written. Treating it as a
+    real copy made a game look present on a device that never ran it.
+    """
+    try:
+        return any(True for _ in content_files(location.path))
+    except OSError:
+        return False
 
 
 def hash_file(path: Path) -> str:

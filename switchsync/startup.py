@@ -101,7 +101,7 @@ def install_task() -> tuple[bool, str]:
                 "/SC",
                 "ONLOGON",
                 "/RL",
-                "LIMITED",
+                "HIGHEST",
                 "/F",
                 "/TR",
                 action,
@@ -174,14 +174,60 @@ def launch_watcher() -> tuple[bool, str]:
     return True, "Background sync is starting."
 
 
+def task_program() -> str:
+    """The program the sign-in task runs, or an empty string."""
+    try:
+        result = _run(
+            ["schtasks.exe", "/Query", "/TN", TASK_NAME, "/FO", "LIST", "/V"],
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for line in (result.stdout or "").splitlines():
+        key, _, value = line.partition(":")
+        if key.strip().lower() == "task to run":
+            return value.strip().strip('"').split("\"")[0]
+    return ""
+
+
+def _wait_for_watcher(timeout: float = 6.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if single_instance_exists():
+            return True
+        time.sleep(0.25)
+    return single_instance_exists()
+
+
 def start_service() -> tuple[bool, str]:
+    """Start the hidden watcher and wait until it really runs.
+
+    ``schtasks /Run`` answers success even when the program it points at is
+    gone, which made the background switch look dead: the box stayed off and
+    nothing synced. So every start path is checked against the watcher mutex,
+    and a broken task is repaired or bypassed.
+    """
     if single_instance_exists():
         return True, "Background sync is already running."
+
     if task_installed():
-        ok, message = start_task()
-        if ok:
-            return ok, message
-    return launch_watcher()
+        program = task_program()
+        path = Path(program) if program else None
+        if path is not None and path.name and not path.is_file():
+            install_task()
+        else:
+            ok, _message = start_task()
+            if ok and _wait_for_watcher():
+                return True, "Background sync is running."
+
+    ok, message = launch_watcher()
+    if ok and _wait_for_watcher():
+        return True, "Background sync is running."
+    return False, (
+        "The hidden watcher did not start. "
+        + (message if not ok else "Windows did not keep the process alive.")
+        + " Try Exit, then open SwitchSync again."
+    )
 
 
 def request_stop(config: Config) -> Path:

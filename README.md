@@ -50,27 +50,35 @@ flowchart LR
 
 ## A tour of the window
 
-The window is dark, with a sidebar on the left and five pages:
+The window is dark, with an icon rail on the left and six pages:
 
 | Page | What it is for |
 | --- | --- |
-| **Dashboard** | Your games as covers, the live sync state, and the buttons you use most. |
+| **Home** | The one game you are looking at, the sync controls, and the last activity. |
+| **Library** | Every game as a cover, with filters and a details panel. |
+| **Activity** | A plain list of every check, copy, backup, and error. |
 | **Backups** | Copies kept from before a save was replaced. Older copies rotate out automatically. |
-| **Activity log** | A plain list of every check, copy, backup, and error. |
-| **Settings** | The folder paths, the SteamGridDB key, the startup checkbox, and the background-sync controls. |
-| **Setup & help** | The first-time checklist and both iPhone shortcut links. |
+| **Settings** | The folder paths, the artwork key, the startup checkbox, and the background-sync controls. |
+| **Help** | The first-time checklist and both iPhone shortcut links. |
 
-The four cards at the top of the Dashboard answer the questions people ask first:
-is background sync running, is Ryujinx open, is iCloud connected, and how many
-games SwitchSync found.
+The top bar always shows three live states: is the watcher syncing, is Ryujinx
+open, and is iCloud ready. The mark on the left is the app icon: two arrows that
+swap, one save between two devices.
 
-### Games as covers
+### Home
 
-The Dashboard shows one card per game: the cover from SteamGridDB, the state,
-and which devices hold the save. Select a card to see both folder paths and the
-buttons for that game. Double-click a card to open its folder.
+Home shows the selected game with its large cover, its state, both folder paths,
+and the buttons for that game: **Get from iPhone**, **Send to iPhone**, and
+**Open PC folder**. Next to it are the controls: **Start sync**, **Stop**,
+**Check now**, **Sync now**, and **Rescan games**.
 
-Above the cards are filters:
+### Library
+
+Library shows one card per game: the cover from SteamGridDB, the real game icon,
+the state, and which devices hold the save. Select a card to fill the details
+panel on the right. Double-click a card to open its folder.
+
+Above the covers are filters:
 
 | Filter | Shows |
 | --- | --- |
@@ -82,10 +90,10 @@ Above the cards are filters:
 
 A search box on the right finds one game by name or title id.
 
-Covers need a free [SteamGridDB](https://www.steamgriddb.com/profile/preferences/api)
-API key. Open **Settings**, paste the key in **Game artwork**, and click
-**Save settings**. Without a key the games show a plain tile and sync works as
-usual. Covers are downloaded once and kept in `state\artwork`.
+The app ships with its own [SteamGridDB](https://www.steamgriddb.com/profile/preferences/api)
+key, so covers work on a fresh install. You can paste a different key in
+**Settings > Artwork**. Covers and icons are downloaded once and kept in
+`state\artwork`.
 
 ## Before you begin
 
@@ -136,11 +144,14 @@ Windows 11 emulation. This is fully supported on Windows 11 ARM.
 2. If Windows shows a blue **"Windows protected your PC"** message, click
    **More info**, then **Run anyway**. The installer is not code-signed, so
    Windows is being careful with a new app.
-3. Leave **Start SwitchSync when I sign in to Windows** checked. This is
+3. Windows asks for administrator rights. Choose **Yes**. SwitchSync always
+   runs with administrator rights, so it can read both save folders and start
+   its own background watcher.
+4. Leave **Start SwitchSync when I sign in to Windows** checked. This is
    recommended so background sync starts by itself.
-4. **Create a desktop shortcut** is optional. Choose it if you like opening apps
+5. **Create a desktop shortcut** is optional. Choose it if you like opening apps
    from the desktop.
-5. Click **Install**, then **Finish**.
+6. Click **Install**, then **Finish**.
 
 SwitchSync opens after installation. It does not need administrator rights, and
 it installs only for your Windows user.
@@ -466,7 +477,8 @@ it automatically".
   "backup_dir": "backups",
   "stop_file": "state/stop.request",
   "minimum_free_bytes": 209715200,
-  "steamgriddb_api_key": ""
+  "steamgriddb_api_key": "",
+  "use_titledb": true
 }
 ```
 
@@ -486,8 +498,10 @@ it automatically".
 - `sync_title_ids`: title ids to handle. Empty means every game.
 - `stop_file`: the file the window creates to ask the watcher to stop.
 - `minimum_free_bytes`: free space that must remain after a copy.
-- `steamgriddb_api_key`: the free SteamGridDB key used for game covers. An empty
-  value means no artwork lookup.
+- `steamgriddb_api_key`: the SteamGridDB key used for covers and icons. An empty
+  value falls back to the key built into the app.
+- `use_titledb`: read the cached Switch title list so a save that arrives from
+  the phone gets a real name.
 
 </details>
 

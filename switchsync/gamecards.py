@@ -17,6 +17,7 @@ from typing import Callable
 from .status import (
     BOTH_CHANGED,
     DIFFERENT,
+    EMPTY,
     ICLOUD_NEWER,
     IN_SYNC,
     ONLY_ICLOUD,
@@ -64,6 +65,7 @@ _STATE_LOOK = {
     ONLY_ICLOUD: (BLUE_BG, BLUE, "Only iCloud"),
     ONLY_PC: (BLUE_BG, BLUE, "Only PC"),
     WAITING: (SLATE_BG, MUTED, "Waiting"),
+    EMPTY: (SLATE_BG, MUTED, "No save data"),
 }
 
 SYNCED_STATES = {IN_SYNC, READY}

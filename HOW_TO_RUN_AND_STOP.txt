@@ -27,14 +27,21 @@ button, or turn off background sync, when you want syncing to stop.
 
 What the window shows
 ---------------------
-Dashboard
-  Four cards: background sync, whether Ryujinx is open, the iCloud
-  connection, and the number of games found.
-  One cover card per game, with the artwork from SteamGridDB, the current
-  state (In sync, Ready, iCloud newer, PC newer, Only iCloud, Only PC,
-  Waiting for iCloud, Both changed), and which side holds the save.
-  Select a card to see both save paths, the file differences, and the last
-  direction. Double-click a card to open its folder.
+The app always runs with administrator rights. Windows asks once at start;
+choose Yes.
+
+Home
+  The selected game with its large cover, its state, both save paths, and
+  the buttons for that game. Next to it are the sync controls: Start sync,
+  Stop, Check now, Sync now, Rescan games.
+
+Library
+  One cover card per game, with the artwork and icon from SteamGridDB, the
+  current state (In sync, Ready, iCloud newer, PC newer, Only iCloud,
+  Only PC, Waiting for iCloud, Both changed, No save data), and which side
+  holds the save.
+  Select a card to see both save paths and the last direction in the details
+  panel. Double-click a card to open its folder.
 
   Filters above the covers:
     All            Every game SwitchSync found.
@@ -49,7 +56,8 @@ Dashboard
   Check now        Read both sides. It copies nothing.
   Sync now         Copy both ways now, newest wins, old copies backed up.
   Rescan games     Read both save folders again, file by file, and repair
-                   a header that iCloud renamed.
+                   a header that iCloud renamed. It also refreshes the
+                   Switch title list used to name a save from the phone.
   Get from iPhone  Copy the selected game from iCloud to Ryujinx.
   Send to iPhone   Copy the selected game from Ryujinx to iCloud.
   Refresh          Rescan both folders.
@@ -67,7 +75,9 @@ Settings
   Auto-detect both, open either folder, game artwork (SteamGridDB API key),
   delays, poll and idle intervals, backups kept, minimum free space,
   Ryujinx process names, title filters.
-  Run background sync              same as Start/Stop.
+  Artwork                          the SteamGridDB key, and Reload artwork.
+  Run background sync              same as Start/Stop. The box follows the
+                                   real watcher state.
   Start SwitchSync when I sign in  installs or removes the Windows task.
   Save settings, Reload fields, Restart background sync.
 
@@ -192,14 +202,17 @@ are kept; change backup_history in Settings.
 If something looks wrong
 ------------------------
 1. Click Check now. It copies nothing and reports what it sees.
-2. Read the Activity log page, or the end of logs\sync.log.
+2. Read the Activity page, or the end of logs\sync.log.
 3. If a game that is on both devices is missing, click Rescan games. Saves
    pair by title id, so a different user id or save type does not stop a
    pair, and a renamed header is repaired.
-4. If Ryujinx is open, close it; nothing is copied while it runs.
-5. Restore from Backups, or use Get from iPhone / Send to iPhone to force
+4. A copy that iCloud made to avoid overwriting a name (SaveGameInfo 2,
+   caption 2.jpg, ExtraData0(1)) is not game data. It is ignored when the
+   two sides are compared and it is never copied to the PC.
+5. If Ryujinx is open, close it; nothing is copied while it runs.
+6. Restore from Backups, or use Get from iPhone / Send to iPhone to force
    the side you want.
-6. For a folder problem, open Settings and fix the path with Browse.
+7. For a folder problem, open Settings and fix the path with Browse.
    Use Restart background sync after saving.
 
 

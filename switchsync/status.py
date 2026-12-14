@@ -13,6 +13,7 @@ from .inventory import (
     CloudFileUnavailable,
     PairedSave,
     content_files,
+    has_content,
     hash_tree,
     load_game_names,
     pair_saves,
@@ -29,6 +30,7 @@ WAITING = "Waiting for iCloud"
 BOTH_CHANGED = "Both changed"
 READY = "Ready to sync"
 DIFFERENT = "Copies differ"
+EMPTY = "No save data"
 
 
 @dataclass
@@ -117,9 +119,7 @@ def _baseline_state(
     icloud_stamp = _stamp(icloud_time)
     pc_stamp = _stamp(ryujinx_time)
     newest = "iCloud" if icloud_time >= ryujinx_time else "PC"
-    ordering = (
-        f"Newest: {newest} (iCloud {icloud_stamp}, PC {pc_stamp})."
-    )
+    ordering = f"Last write times: iCloud {icloud_stamp}, PC {pc_stamp}."
     if icloud_files == ryujinx_files:
         if baseline is None:
             return READY, "Both copies already match. The first check will record a baseline."
@@ -132,9 +132,15 @@ def _baseline_state(
 
     detail = _diff_detail(icloud_files, ryujinx_files) + " " + ordering
     if baseline is None:
+        # With no baseline there is nothing to compare against. A file time is
+        # not proof of which save is newer: iCloud on Windows restamps a file
+        # when it downloads it. So the window says the copies differ and lets
+        # the user pick a side instead of guessing for them.
         return (
-            ICLOUD_NEWER if newest == "iCloud" else PC_NEWER,
-            detail + " The first sync will copy the newest copy.",
+            DIFFERENT,
+            detail
+            + " No baseline yet. Choose a side in the window, or click "
+            "Sync now to keep the newest copy.",
         )
 
     icloud_changed = baseline.icloud_files != icloud_files
@@ -170,26 +176,49 @@ def status_for_pair(pair: PairedSave, baseline: SaveBaseline | None) -> GameStat
     if pair.icloud is not None:
         status.icloud_id = pair.icloud.save_id
         status.icloud_path = str(pair.icloud.path)
-        status.icloud_time = newest_mtime(pair.icloud.path)
+        status.icloud_time = newest_mtime(pair.icloud.path, icloud=True)
     if pair.ryujinx is not None:
         status.ryujinx_id = pair.ryujinx.save_id
         status.ryujinx_path = str(pair.ryujinx.path)
         status.ryujinx_time = newest_mtime(pair.ryujinx.path)
 
-    if pair.icloud is None:
+    has_cloud = pair.icloud is not None and has_content(pair.icloud)
+    has_pc = pair.ryujinx is not None and has_content(pair.ryujinx)
+    if not has_cloud and not has_pc:
+        status.state = EMPTY
+        status.paired = False
+        status.detail = (
+            "The folders exist but they hold no game files, only a header. "
+            "Open the game once and save so it writes real data."
+        )
+        return status
+    if not has_cloud:
         status.state = ONLY_PC
+        status.paired = False
         status.detail = (
-            "This save is on the PC only. SwitchSync will make a matching "
-            "folder in iCloud."
+            "This game is on the PC only. "
+            + (
+                "The iCloud folder is empty, so it does not count as a copy. "
+                if pair.icloud is not None
+                else ""
+            )
+            + "SwitchSync will make a matching folder in iCloud."
         )
         return status
-    if pair.ryujinx is None:
+    if not has_pc:
         status.state = ONLY_ICLOUD
+        status.paired = False
         status.detail = (
-            "This save is on iCloud only. SwitchSync will make a matching "
-            "folder in Ryujinx."
+            "This game is on iCloud only. "
+            + (
+                "The Ryujinx folder is empty, so it does not count as a copy. "
+                if pair.ryujinx is not None
+                else ""
+            )
+            + "SwitchSync will make a matching folder in Ryujinx."
         )
         return status
+    status.paired = True
     if pair.icloud.unavailable_files or pair.ryujinx.unavailable_files:
         names = pair.icloud.unavailable_files or pair.ryujinx.unavailable_files
         status.state = WAITING
@@ -200,7 +229,7 @@ def status_for_pair(pair: PairedSave, baseline: SaveBaseline | None) -> GameStat
         )
         return status
     try:
-        icloud_files = hash_tree(content_files(pair.icloud.path))
+        icloud_files = hash_tree(content_files(pair.icloud.path, icloud=True))
         ryujinx_files = hash_tree(content_files(pair.ryujinx.path))
     except CloudFileUnavailable:
         status.state = WAITING
@@ -223,6 +252,19 @@ def status_for_pair(pair: PairedSave, baseline: SaveBaseline | None) -> GameStat
         status.icloud_time,
         status.ryujinx_time,
     )
+    if (
+        status.state in {ICLOUD_NEWER, PC_NEWER, BOTH_CHANGED, DIFFERENT}
+        and icloud_files
+        and ryujinx_files
+        and not (set(icloud_files) & set(ryujinx_files))
+    ):
+        # Same title id, but not one file in common: the two folders are most
+        # likely different games that share a title id. Never pick a winner.
+        status.state = DIFFERENT
+        status.detail = (
+            "The two folders do not contain the same files, so they may not be "
+            "the same game. Choose a side by hand, and check the game name."
+        )
     return status
 
 
@@ -247,6 +289,11 @@ def collect_snapshot(
     if not include_games:
         return snapshot
     names = load_game_names(environment.ryujinx_games)
+    from . import titledb as _titledb
+
+    if config.use_titledb:
+        for title_id, name in _titledb.load_names(config.path("state")).items():
+            names.setdefault(title_id, name)
     quarantine = config.path(config.backup_dir) / "renamed-headers" if repair else None
     icloud = scan_saves(
         environment.icloud_saves, names, repair=repair, quarantine_root=quarantine

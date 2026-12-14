@@ -7,7 +7,7 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .inventory import SKIP_NAMES, hash_file, is_cloud_placeholder
+from .inventory import SKIP_NAMES, drop_conflict_copies, hash_file, is_cloud_placeholder
 
 
 class SyncIOError(Exception):
@@ -68,8 +68,12 @@ def snapshot_save(save_dir: Path, backup_dir: Path) -> Path:
     return target
 
 
-def files_to_transfer(save_dir: Path) -> dict[str, Path]:
-    """Payload files plus ExtraData headers. The lock file stays where it is."""
+def files_to_transfer(save_dir: Path, icloud: bool = False) -> dict[str, Path]:
+    """Payload files plus ExtraData headers. The lock file stays where it is.
+
+    With ``icloud``, the copies iCloud makes instead of overwriting a name are
+    left out, so they are never copied onto the PC as if they were game data.
+    """
     selected: dict[str, Path] = {}
     for path in save_dir.rglob("*"):
         if not path.is_file():
@@ -77,6 +81,8 @@ def files_to_transfer(save_dir: Path) -> dict[str, Path]:
         if path.name in SKIP_NAMES or path.name.endswith(".__sync_tmp__"):
             continue
         selected[path.relative_to(save_dir).as_posix()] = path
+    if icloud:
+        return drop_conflict_copies(selected)
     return selected
 
 

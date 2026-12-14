@@ -34,6 +34,7 @@ class Config:
     stop_file: str = "state/stop.request"
     minimum_free_bytes: int = 200 * 1024 * 1024
     steamgriddb_api_key: str = ""
+    use_titledb: bool = True
 
     def path(self, relative: str) -> Path:
         candidate = Path(relative)

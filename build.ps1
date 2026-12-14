@@ -29,6 +29,7 @@ function Build-Exe([string]$python, [string]$arch) {
     Write-Host "Building $arch executable..."
     & $python -m PyInstaller `
         --noconfirm --clean --onefile --windowed `
+        --uac-admin `
         --name SwitchSync `
         --icon $icon `
         --add-data "$icon;." `
@@ -36,6 +37,7 @@ function Build-Exe([string]$python, [string]$arch) {
         --hidden-import PIL `
         --hidden-import PIL.ImageTk `
         --hidden-import PIL.ImageOps `
+        --hidden-import PIL.ImageDraw `
         --distpath "dist\$arch" `
         --workpath "build\$arch" `
         --specpath "build\$arch" `

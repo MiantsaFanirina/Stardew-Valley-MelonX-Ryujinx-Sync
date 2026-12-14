@@ -15,11 +15,10 @@ from switchsync.inventory import pair_saves, scan_saves
 from switchsync.logging_setup import Logger
 from switchsync.state import SyncState, load_state
 from switchsync.status import (
-    ICLOUD_NEWER,
+    DIFFERENT,
     IN_SYNC,
     ONLY_ICLOUD,
     ONLY_PC,
-    PC_NEWER,
     READY,
     collect_snapshot,
     list_backups,
@@ -99,15 +98,19 @@ class StatusTests(unittest.TestCase):
             os.utime(phone / "0" / "farm.dat", (1_800_000_000, 1_800_000_000))
             os.utime(pc / "0" / "farm.dat", (1_700_000_000, 1_700_000_000))
 
+            # With no baseline yet, a file time is not proof of which copy is
+            # newer: iCloud restamps a file when it downloads it. The window
+            # says the copies differ and lets the user pick a side.
             snapshot = collect_snapshot(config)
             self.assertEqual(snapshot.error, "")
             self.assertEqual(len(snapshot.games), 1)
-            self.assertEqual(snapshot.games[0].state, ICLOUD_NEWER)
+            self.assertEqual(snapshot.games[0].state, DIFFERENT)
+            self.assertIn("No baseline yet", snapshot.games[0].detail)
             self.assertEqual(snapshot.games[0].icloud_id, "000000000000000c")
             self.assertEqual(snapshot.games[0].ryujinx_id, "000000000000000b")
 
             os.utime(phone / "0" / "farm.dat", (1_600_000_000, 1_600_000_000))
-            self.assertEqual(collect_snapshot(config).games[0].state, PC_NEWER)
+            self.assertEqual(collect_snapshot(config).games[0].state, DIFFERENT)
 
             (pc / "0" / "farm.dat").write_bytes(b"phone")
             self.assertEqual(collect_snapshot(config).games[0].state, READY)
