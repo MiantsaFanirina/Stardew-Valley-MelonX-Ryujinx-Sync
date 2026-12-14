@@ -38,7 +38,12 @@ UninstallDisplayIcon={app}\SwitchSync.exe
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-PrivilegesRequired=lowest
+; SwitchSync reads and writes save folders, so the app itself carries an
+; administrator manifest. The installer must run elevated too: a non elevated
+; Setup cannot start an administrator exe, which failed with CreateProcess
+; error 740 when it tried to close the watcher and open the app at the end.
+PrivilegesRequired=admin
+UsedUserAreasWarning=no
 CloseApplications=yes
 RestartApplications=no
 ArchitecturesAllowed={#ArchAllowed}
@@ -110,8 +115,36 @@ begin
   end;
 end;
 
+procedure RemovePreviousPerUserInstall();
+var
+  OldKey, OldGroup: String;
+begin
+  { Inno can upgrade a per user install to a per machine one, but it keeps the
+    old Add/Remove entry and its Start menu folder so each can be removed on
+    its own. They now point at the same uninstaller and the same exe, so the
+    stale copy would leave a second SwitchSync in Apps and a dead entry once
+    either one is uninstalled. Keep only the per machine entry. }
+  OldKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
+    '{7B41E8D7-6E14-4B7E-9A17-7A60F6C2C8D1}_is1';
+  if RegKeyExists(HKEY_LOCAL_MACHINE, OldKey) and
+     RegKeyExists(HKEY_CURRENT_USER, OldKey) then
+  begin
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, OldKey);
+    RegWriteStringValue(
+      HKEY_LOCAL_MACHINE, OldKey, 'DisplayName', 'SwitchSync {#AppVersion}'
+    );
+  end;
+
+  OldGroup := ExpandConstant('{userprograms}\SwitchSync');
+  if (OldGroup <> ExpandConstant('{commonprograms}\SwitchSync')) and
+     DirExists(OldGroup) then
+    DelTree(OldGroup, True, True, True);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
-    StopWatcherBeforeInstall();
+    StopWatcherBeforeInstall()
+  else if CurStep = ssPostInstall then
+    RemovePreviousPerUserInstall();
 end;

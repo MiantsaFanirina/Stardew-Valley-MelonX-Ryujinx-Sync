@@ -10,7 +10,14 @@ from pathlib import Path
 
 from switchsync.engine import CLOSE, OPEN, classify, execute_plan, inspect_pair, transfer
 from switchsync.identity import SaveIdentityError, read_save_identity
-from switchsync.inventory import hash_tree, pair_saves, scan_saves
+from switchsync.inventory import (
+    SaveLocation,
+    content_files,
+    has_content,
+    hash_tree,
+    pair_saves,
+    scan_saves,
+)
 from switchsync.logging_setup import Logger
 from switchsync.state import SaveBaseline, SyncState
 
@@ -283,6 +290,105 @@ def hash_tree_payload(save_dir: Path) -> dict[str, str]:
     from switchsync.inventory import content_files
 
     return hash_tree(content_files(save_dir))
+
+
+class DetectionTests(unittest.TestCase):
+    """Games are identified by the title id inside the save header, never by
+    the numbered folder name. MelonX and Ryujinx allocate folder ids
+    independently, so the same folder name can be a different game on each
+    side."""
+
+    HK = 0x0100633007D48000  # Hollow Knight
+
+    def test_game_identity_read_from_header_not_folder_name(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            # Folder name looks like a random save id, but the header says
+            # Hollow Knight. The header must win.
+            save_dir = make_save(
+                root, "00000000000099999999", self.HK, {"0/shared.dat": b"hk"}
+            )
+            identity = read_save_identity(save_dir)
+            self.assertEqual(identity.title_id, f"{self.HK:016x}")
+
+    def test_folder_without_valid_header_is_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            not_a_save = root / "0000000000000001"
+            not_a_save.mkdir()
+            (not_a_save / "readme.txt").write_text("not a save")
+            names = {}
+            locations = scan_saves(root, names)
+            self.assertEqual(locations, [])
+
+    def test_header_only_save_has_no_game_content(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            save_dir = make_save(root, "0000000000000001", self.HK, {})
+            identity = read_save_identity(save_dir)
+            location = SaveLocation(
+                save_id="0000000000000001",
+                path=save_dir,
+                identity=identity,
+                game_name="Hollow Knight",
+            )
+            self.assertFalse(has_content(location))
+
+    def test_icloud_only_hollow_knight_is_imported_to_pc(self) -> None:
+        """Mirror of the user's report: Hollow Knight save id
+        000000000000000a exists on iCloud/the phone and must be copied into a
+        new folder on the PC when Ryujinx opens."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            icloud = root / "icloud" / "save"
+            ryujinx = root / "ryujinx" / "bis" / "user" / "save"
+            icloud.mkdir(parents=True)
+            ryujinx.mkdir(parents=True)
+            phone = make_save(
+                icloud,
+                "000000000000000a",
+                self.HK,
+                {
+                    "0/shared.dat": b"phone-shared",
+                    "0/user1.dat": b"phone-user",
+                    "1/shared.dat": b"phone-shared",
+                    "1/user1.dat": b"phone-user",
+                },
+            )
+            names = {f"{self.HK:016x}": "Hollow Knight"}
+            pairs, problems = pair_saves(
+                scan_saves(icloud, names), scan_saves(ryujinx, names)
+            )
+            self.assertEqual(problems, [])
+            self.assertEqual(len(pairs), 1)
+            pair = pairs[0]
+            self.assertFalse(pair.paired)
+            self.assertEqual(pair.icloud.save_id, "000000000000000a")
+            self.assertIsNone(pair.ryujinx)
+
+            # Ryujinx opening pulls the iCloud-only save into a new PC folder.
+            plan = inspect_pair(
+                pair, None, OPEN, icloud_root=icloud, ryujinx_root=ryujinx
+            )
+            self.assertEqual(plan.action, "create")
+            self.assertEqual(plan.new_save_path, str(ryujinx / "0000000000000001"))
+
+            logger = Logger(root / "test.log", echo=False)
+            state = SyncState()
+            execute_plan(
+                pair, plan, state, root / "backups", 5, 0, logger, write=True
+            )
+            new_dir = ryujinx / "0000000000000001"
+            self.assertTrue((new_dir / "ExtraData0").is_file())
+            self.assertEqual(
+                (new_dir / "0" / "shared.dat").read_bytes(), b"phone-shared"
+            )
+            self.assertEqual(
+                (new_dir / "0" / "user1.dat").read_bytes(), b"phone-user"
+            )
+            # The local folder id stays 0000000000000001; the game is Hollow
+            # Knight because the header says so.
+            self.assertEqual(new_dir.name, "0000000000000001")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,199 @@
+# Task: Modernize and Improve the UI/UX of an Existing Python Desktop Application
+
+Analyze the entire existing project and redesign its user interface to look modern, professional, polished, and visually consistent.
+
+The goal is to make the application feel like a professionally developed desktop product rather than a basic Python GUI.
+
+## 1. Analyze Before Modifying
+
+Before making any changes:
+
+- Inspect the entire project structure.
+- Identify the GUI framework currently being used (PySide6, PyQt, Tkinter, CustomTkinter, wxPython, etc.).
+- Understand how the existing windows, dialogs, buttons, menus, and components work.
+- Identify the application's main features and existing workflows.
+- Understand how the UI communicates with the backend.
+
+Do not rewrite the application from scratch. Improve the existing implementation while preserving its architecture and functionality whenever possible.
+
+## 2. Design Direction
+
+Redesign the interface using modern desktop application design principles.
+
+The desired aesthetic:
+
+- Clean, modern, minimalist interface.
+- Professional desktop software appearance.
+- Consistent spacing, margins, padding, and alignment.
+- Beautiful typography and clear visual hierarchy.
+- Carefully designed buttons, inputs, dropdowns, menus, and dialogs.
+- Subtle rounded corners and refined borders.
+- Consistent iconography.
+- Smooth and subtle animations where supported.
+- Proper hover, active, focused, disabled, and pressed states.
+- Well-designed empty states, loading states, and notifications.
+- Consistent color palette throughout the application.
+
+Avoid:
+- Default-looking Python widgets.
+- Outdated Windows 7-style interfaces.
+- Excessive gradients and unnecessary decorations.
+- Excessive borders and shadows.
+- Oversized buttons and icons.
+- Inconsistent spacing.
+- Generic AI-generated dashboard aesthetics.
+
+The final design should feel intentional, cohesive, and production-ready.
+
+## 3. Window Behavior and Close Button (IMPORTANT)
+
+Change the default window close behavior.
+
+**Clicking the standard window close button (X) must NOT terminate the application.**
+
+Instead:
+- Clicking X should hide the application window to the system tray.
+- The application must continue running in the background.
+- All ongoing processes and background tasks must remain active.
+- The application must not be destroyed or shut down.
+- The application must not lose its current state.
+
+Implement a proper system tray integration:
+
+- Add an application icon to the system tray.
+- Provide a context menu with:
+  - Open / Show Application
+  - Hide Application
+  - Exit / Quit Application
+- Clicking the tray icon should restore the application.
+- Double-clicking the tray icon should also restore the application.
+- Only the explicit Exit / Quit action should actually terminate the application.
+- When restoring the application, bring it to the foreground and restore its previous size and position where possible.
+
+Make sure this behavior works correctly on the operating systems supported by the existing application.
+
+Do not confuse hiding, minimizing, and exiting. These must be handled separately.
+
+If the system tray is unavailable, implement a sensible fallback rather than silently closing the application.
+
+## 4. UI Components and Interactions
+
+Review and improve every existing screen and component.
+
+Pay particular attention to:
+
+- Main application window.
+- Navigation and sidebar.
+- Header and title bar.
+- Buttons and action groups.
+- Forms and text inputs.
+- Tables and lists.
+- Settings pages.
+- Pop-up dialogs.
+- Context menus.
+- Status indicators.
+- Progress bars.
+- Notifications and error messages.
+
+Make sure components share the same visual language.
+
+Improve the UX, not just the appearance. Reduce unnecessary clicks, make important actions easy to discover, and ensure the interface communicates application states clearly.
+
+## 5. Design Reference Websites
+
+Use the following websites as design inspiration. Explore their interfaces, component styling, layouts, typography, spacing, and interaction patterns.
+
+**Primary inspiration:**
+
+1. Dribbble - https://dribbble.com/search/desktop-app-ui
+   - Modern desktop application concepts.
+   - Clean layouts and creative UI solutions.
+
+2. Mobbin - https://mobbin.com/
+   - Real-world interface patterns.
+   - Consistent component design and polished interactions.
+
+3. Refero - https://refero.design/
+   - High-quality UI references.
+   - Typography, layouts, and component inspiration.
+
+4. Godly - https://godly.website/
+   - Modern visual design, colors, and creative UI details.
+
+5. Behance - https://www.behance.net/search/projects/desktop%20application%20ui
+   - Complete desktop application design systems and concepts.
+
+**Additional inspiration for desktop applications:**
+
+6. Linear - https://linear.app/
+   - Minimalist interface, excellent spacing, navigation, and typography.
+
+7. Raycast - https://www.raycast.com/
+   - Excellent desktop UX, compact layouts, command interfaces, and polished interactions.
+
+8. Notion - https://www.notion.so/
+   - Clean typography, hierarchy, and content organization.
+
+9. Discord - https://discord.com/
+   - Desktop navigation, dark themes, sidebars, and component consistency.
+
+10. Microsoft Fluent 2 - https://fluent2.microsoft.design/
+    - Desktop UI guidelines, accessibility, interaction states, and design principles.
+
+Do not blindly copy any design. Use these references to develop a coherent visual identity appropriate for this specific application.
+
+## 6. Technical Requirements
+
+- Continue using the existing Python GUI framework unless there is a strong technical reason to change it.
+- Preserve all existing application functionality.
+- Do not break backend logic, APIs, data handling, or existing integrations.
+- Avoid unnecessary dependencies.
+- Keep the code modular and maintainable.
+- Separate UI styling from application logic where appropriate.
+- Use reusable components instead of duplicating styling.
+- Ensure proper event handling and cleanup.
+- Avoid blocking the main GUI thread.
+- Preserve existing settings and user data.
+
+## 7. Responsive and Display Compatibility
+
+Ensure the interface works properly with:
+
+- Different window sizes.
+- Window resizing.
+- Different screen resolutions.
+- Windows display scaling (100%, 125%, 150%, 200%).
+- Light and dark themes if supported or appropriate.
+
+No overlapping elements, clipped text, or broken layouts.
+
+## 8. Implementation and Testing
+
+Work directly on the existing project.
+
+Follow this process:
+
+1. Analyze the current implementation.
+2. Establish a consistent design system.
+3. Redesign the main window.
+4. Apply the design system to all other screens.
+5. Implement the system tray and close-button behavior.
+6. Improve transitions and interactions.
+7. Test every existing feature.
+8. Test hiding, restoring, and explicitly exiting the application.
+9. Fix visual inconsistencies and regressions.
+
+Do not stop after producing mockups or screenshots. Implement the actual changes in the source code.
+
+## 9. Final Quality Standard
+
+The finished application should:
+
+- Look like a premium, professionally designed desktop application.
+- Have a consistent design language across every screen.
+- Feel intuitive and responsive.
+- Preserve all existing functionality.
+- Run in the background when the window is closed using X.
+- Only terminate when the user explicitly selects Exit / Quit.
+
+**Important:** Prioritize actual implementation and functional correctness over simply making the interface look attractive. Do not remove existing features just to simplify the redesign.

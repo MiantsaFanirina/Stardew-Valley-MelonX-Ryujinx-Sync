@@ -3236,13 +3236,25 @@ def _relaunch_as_admin() -> bool:
 def run_gui(config: Config, config_path: Path | None = None) -> int:
     """Open the window. Returns 0 after the window closes.
 
-    The exe is built with an administrator manifest, so it already starts
-    elevated. A source run asks for the same rights once, then continues
-    without them if the user says no.
+    SwitchSync needs administrator rights to read and write save folders, so
+    the app always runs elevated. The exe carries an administrator manifest;
+    if Windows ever starts it without those rights, it asks once more and
+    refuses to open a window it could not use.
     """
-    if getattr(sys, "frozen", False) and not _is_admin():
+    if not _is_admin():
         if _relaunch_as_admin():
             return 0
+        if getattr(sys, "frozen", False):
+            root = tk.Tk()
+            root.withdraw()
+            dialogs.showerror(
+                "Administrator rights are required",
+                "SwitchSync cannot open without administrator rights.\n\n"
+                "Windows blocked the request to elevate. Right-click "
+                "SwitchSync and choose \u201cRun as administrator\u201d.",
+            )
+            root.destroy()
+            return 1
 
     if not acquire_single_instance("Local\\SwitchSyncGuiMutex"):
         root = tk.Tk()

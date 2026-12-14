@@ -30,6 +30,7 @@ function Build-Exe([string]$python, [string]$arch) {
     & $python -m PyInstaller `
         --noconfirm --clean --onefile --windowed `
         --uac-admin `
+        --version-file "$root\assets\SwitchSync-version-file.txt" `
         --name SwitchSync `
         --icon $icon `
         --add-data "$icon;." `
