@@ -96,8 +96,8 @@ Filename: "{app}\SwitchSync.exe"; Parameters: "install-startup"; Tasks: startup;
 Filename: "{app}\SwitchSync.exe"; Description: "Open SwitchSync"; Flags: nowait postinstall skipifsilent shellexec
 
 [UninstallRun]
-Filename: "{app}\SwitchSync.exe"; Parameters: "stop"; Flags: runhidden nowait shellexec; RunOnceId: "StopSwitchSync"
-Filename: "{app}\SwitchSync.exe"; Parameters: "uninstall-startup"; Flags: runhidden nowait shellexec; RunOnceId: "RemoveSwitchSyncTask"
+Filename: "{app}\SwitchSync.exe"; Parameters: "stop"; Flags: runhidden waituntilterminated shellexec; RunOnceId: "StopSwitchSync"
+Filename: "{app}\SwitchSync.exe"; Parameters: "uninstall-startup"; Flags: runhidden waituntilterminated shellexec; RunOnceId: "RemoveSwitchSyncTask"
 
 [Code]
 procedure StopWatcherBeforeInstall();
@@ -157,4 +157,43 @@ begin
     StopWatcherBeforeInstall()
   else if CurStep = ssPostInstall then
     RemovePreviousPerUserInstall();
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+  StopFile: String;
+  AppDir: String;
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    AppDir := ExpandConstant('{app}');
+    { Make sure the watcher is gone before files are removed. }
+    if FileExists(AppDir + '\SwitchSync.exe') then
+      Exec(AppDir + '\SwitchSync.exe', 'stop', AppDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if FileExists(AppDir + '\SwitchSync.exe') then
+      Exec(AppDir + '\SwitchSync.exe', 'uninstall-startup', AppDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if DirExists(AppDir + '\state') then
+    begin
+      StopFile := AppDir + '\state\stop.request';
+      SaveStringToFile(StopFile, 'stop', False);
+      Sleep(1200);
+    end;
+  end
+  else if CurUninstallStep = usPostUninstall then
+  begin
+    AppDir := ExpandConstant('{app}');
+    { Remove runtime data and leftover files so uninstall actually removes the app. }
+    if DirExists(AppDir + '\logs') then
+      DelTree(AppDir + '\logs', True, True, True);
+    if DirExists(AppDir + '\state') then
+      DelTree(AppDir + '\state', True, True, True);
+    if DirExists(AppDir + '\backups') then
+      DelTree(AppDir + '\backups', True, True, True);
+    if DirExists(AppDir + '\__pycache__') then
+      DelTree(AppDir + '\__pycache__', True, True, True);
+    { Remove the whole install folder (including exe/config) if anything remains. }
+    if DirExists(AppDir) then
+      DelTree(AppDir, True, True, True);
+  end;
 end;

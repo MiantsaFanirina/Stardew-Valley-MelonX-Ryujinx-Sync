@@ -2374,6 +2374,8 @@ class SwitchSyncApp:
             self.var_background.set(self.service_running)
             return
         self.service_busy = True
+        self.check_background.toggle.set_busy(True)
+        self.check_background.toggle.set_enabled(False)
         self.background_status.configure(
             text="Starting the hidden watcher…" if wanted else "Stopping the hidden watcher…"
         )
@@ -2385,6 +2387,8 @@ class SwitchSyncApp:
         def done(result: object) -> None:
             ok, message = result  # type: ignore[misc]
             self.service_busy = False
+            self.check_background.toggle.set_busy(False)
+            self.check_background.toggle.set_enabled(True)
             running = single_instance_exists()
             self.service_running = running
             self.var_background.set(running)
@@ -2403,13 +2407,18 @@ class SwitchSyncApp:
             self.var_startup.set(self.task_exists_cache)
             return
         wanted = bool(self.var_startup.get())
+        self.setting_startup = True
+        self.check_startup.toggle.set_busy(True)
+        self.check_startup.toggle.set_enabled(False)
+        self._set_status("Installing startup…" if wanted else "Removing startup…")
 
         def done(result: object) -> None:
+            self.setting_startup = False
+            self.check_startup.toggle.set_busy(False)
+            self.check_startup.toggle.set_enabled(True)
             ok, message = result  # type: ignore[misc]
             if not ok:
-                self.setting_startup = True
                 self.var_startup.set(not wanted)
-                self.setting_startup = False
                 dialogs.showerror("SwitchSync", message)
             else:
                 self._set_status(message)
@@ -3115,12 +3124,17 @@ class SwitchSyncApp:
 
     def _toast(self, message: str, duration: int = 2400) -> None:
         tone = GREEN
+        icon = "circle-check"
         lowered = message.lower()
         if "fail" in lowered or "could not" in lowered or "error" in lowered:
             tone = RED
+            icon = "circle-alert"
         elif "stop" in lowered or "not " in lowered:
             tone = AMBER
-        self.toasts.show(message, tone=tone, duration=duration)
+            icon = "circle-pause"
+        elif "start" in lowered or "running" in lowered:
+            icon = "circle-play"
+        self.toasts.show(message, icon=icon, tone=tone, duration=duration)
 
     # ------------------------------------------------------------------ tray
 

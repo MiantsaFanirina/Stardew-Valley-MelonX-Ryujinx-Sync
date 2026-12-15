@@ -14,3 +14,6 @@ installer/output/
 backups/
 logs/
 state/
+
+# Tests stay local
+tests/

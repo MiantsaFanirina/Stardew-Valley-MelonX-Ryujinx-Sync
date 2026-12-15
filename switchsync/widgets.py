@@ -10,6 +10,7 @@ correct at 100%, 125%, 150% and 200% Windows scaling.
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
@@ -141,16 +142,31 @@ class Card(tk.Frame):
         self._canvas.delete("card")
         self._canvas.configure(bg=_bg_of(self))
         radius = theme.px(self.radius)
+        bw = max(1, theme.px(self.border_width))
+        # Fill the whole card surface.
         draw_round_rect(
             self._canvas,
-            0.5,
-            0.5,
-            width - 0.5,
-            height - 0.5,
+            0,
+            0,
+            width,
+            height,
             radius,
             self.fill,
+            "",
+            0,
+        )
+        # Border outline pinned to the outermost pixel rows/columns so no side
+        # (especially the bottom) gets half-clipped by the canvas edge.
+        draw_round_rect(
+            self._canvas,
+            0,
+            0,
+            width - 1,
+            height - 1,
+            radius,
+            "",
             self.border,
-            max(1, theme.px(self.border_width)),
+            bw,
         )
 
     def set_fill(self, fill: str, border: str | None = None) -> None:
@@ -222,20 +238,47 @@ def hline(parent: tk.Misc, bg: str = BORDER, pad_y: int = 0) -> tk.Frame:
 
 
 def _fit_wrap(widget: tk.Label, cap: int) -> None:
-    """Keep a paragraph inside its column when the window gets narrow."""
+    """Keep a paragraph inside its column when the window gets narrow.
 
-    def on_resize(event: tk.Event) -> None:
-        available = max(theme.px(120), int(event.width) - theme.px(6))
-        target = min(cap, available)
+    This listens to the window and the widget's <Map>, never to the parent's
+    <Configure>. Changing wraplength changes the label's requested size, which
+    changes the parent width; listening to the parent would feed that change
+    back into wraplength and loop forever.
+    """
+
+    def apply(_event: object = None) -> None:
+        if not widget.winfo_exists() or not widget.winfo_ismapped():
+            return
         try:
+            master_width = int(widget.master.winfo_width())
+            if master_width <= 1:
+                return
+            available = max(theme.px(120), master_width - theme.px(6))
+            target = min(cap, available)
             current = int(widget.cget("wraplength") or 0)
             if abs(current - target) > 2:
                 widget.configure(wraplength=target)
         except Exception:
             pass
 
+    def on_map(_event: object = None) -> None:
+        try:
+            widget.after_idle(apply)
+        except Exception:
+            pass
+
+    top = widget.winfo_toplevel()
+
+    def on_window_resize(event: tk.Event) -> None:
+        # A toplevel is in every child's bind tags, so its binding sees all
+        # child <Configure> events too. Act only on the window's own resize.
+        if str(event.widget) != str(top):
+            return
+        apply()
+
     try:
-        widget.master.bind("<Configure>", on_resize, add="+")
+        widget.bind("<Map>", on_map, add="+")
+        top.bind("<Configure>", on_window_resize, add="+")
     except Exception:
         pass
 
@@ -410,6 +453,7 @@ class Button(tk.Canvas):
         fill = fill or self._parent_bg
         border = border or fill
         radius = theme.px(self._radius)
+        bw = max(1, theme.px(1))
         if not self._enabled:
             fill = CARD if self._kind not in {"ghost", "outline", "icon"} else self._parent_bg
             border = BORDER if self._kind not in {"ghost", "outline", "icon"} else fill
@@ -419,17 +463,12 @@ class Button(tk.Canvas):
         elif self._hover:
             fill = hover_fill or fill
             border = hover_border or border
-        draw_round_rect(
-            self,
-            0.5,
-            0.5,
-            width - 0.5,
-            height - 0.5,
-            radius,
-            fill,
-            border,
-            max(1, theme.px(1)),
-        )
+        fill = fill or self._parent_bg
+        border = border or fill
+        # Full surface fill; border outline pinned to the outermost pixel
+        # rows/columns so no side (especially the bottom) is half-clipped.
+        draw_round_rect(self, 0, 0, width, height, radius, fill, "", 0)
+        draw_round_rect(self, 0, 0, width - 1, height - 1, radius, "", border, bw)
         if self._focus:
             draw_round_rect(
                 self,
@@ -683,17 +722,12 @@ class Pill(tk.Canvas):
         self.delete("all")
         width = self.winfo_width() or self._natural_width()
         height = self.winfo_height() or theme.px(self._height)
-        draw_round_rect(
-            self,
-            0.5,
-            0.5,
-            width - 0.5,
-            height - 0.5,
-            height / 2,
-            self._fill,
-            self._border or self._fill,
-            max(1, theme.px(1)),
-        )
+        radius = height / 2
+        bw = max(1, theme.px(1))
+        fill = self._fill
+        border = self._border or self._fill
+        draw_round_rect(self, 0, 0, width, height, radius, fill, "", 0)
+        draw_round_rect(self, 0, 0, width - 1, height - 1, radius, "", border, bw)
         x = theme.px(self._padx)
         if self._dot:
             r = theme.px(2.5)
@@ -841,17 +875,13 @@ class TextInput(tk.Frame):
         else:
             border = BORDER
             outline_w = max(1, theme.px(1))
-        draw_round_rect(
-            self._canvas,
-            0.5,
-            0.5,
-            width - 0.5,
-            height - 0.5,
-            theme.px(theme.RADIUS_SM),
-            self._fill,
-            border,
-            outline_w,
-        )
+        radius = theme.px(theme.RADIUS_SM)
+        bw = max(1, theme.px(1))
+        self._canvas.delete("all")
+        # Full surface fill; border outline pinned to the outermost pixel
+        # rows/columns so no side (especially the bottom) is half-clipped.
+        draw_round_rect(self._canvas, 0, 0, width, height, radius, self._fill, "", 0)
+        draw_round_rect(self._canvas, 0, 0, width - 1, height - 1, radius, "", border, bw)
         if self._icon and icons.available():
             self._canvas.create_text(
                 theme.px(12),
@@ -1048,12 +1078,12 @@ class NumberInput(tk.Frame):
         height = self.winfo_height()
         if width <= 1 or height <= 1:
             return
+        radius = theme.px(theme.RADIUS_SM)
+        bw = max(1, theme.px(1))
         self._canvas.delete("all")
         border = ACCENT if self._focused else (BORDER_STRONG if self._hover else BORDER)
-        draw_round_rect(
-            self._canvas, 0.5, 0.5, width - 0.5, height - 0.5,
-            theme.px(theme.RADIUS_SM), self._fill, border, max(1, theme.px(1)),
-        )
+        draw_round_rect(self._canvas, 0, 0, width, height, radius, self._fill, "", 0)
+        draw_round_rect(self._canvas, 0, 0, width - 1, height - 1, radius, "", border, bw)
 
 
 class SearchField(TextInput):
@@ -1096,7 +1126,9 @@ class Toggle(tk.Canvas):
         self._busy = False
         self._busy_phase = 0
         self._busy_after: str | None = None
+        self._syncing = False
         self._position = 1.0 if variable.get() else 0.0
+        variable.trace_add("write", self._on_variable)
         super().__init__(
             parent,
             width=theme.px(44),
@@ -1136,8 +1168,20 @@ class Toggle(tk.Canvas):
             self._set(not self.variable.get())
         return "break"
 
+    def _on_variable(self, *_args) -> None:
+        if self._syncing:
+            return
+        target = 1.0 if self.variable.get() else 0.0
+        if abs(self._position - target) > 0.001:
+            self._position = target
+            self._draw()
+
     def _set(self, value: bool) -> None:
-        self.variable.set(value)
+        self._syncing = True
+        try:
+            self.variable.set(value)
+        finally:
+            self._syncing = False
         target = 1.0 if value else 0.0
         self._animate(target)
         if self.command is not None:
@@ -1152,7 +1196,11 @@ class Toggle(tk.Canvas):
 
     def set(self, value: bool) -> None:
         if bool(self.variable.get()) != bool(value):
-            self.variable.set(bool(value))
+            self._syncing = True
+            try:
+                self.variable.set(bool(value))
+            finally:
+                self._syncing = False
             self._position = 1.0 if value else 0.0
             self._draw()
 
@@ -1200,17 +1248,13 @@ class Toggle(tk.Canvas):
             border = SECONDARY if self._hover else MUTED
             knob = TEXT if self._hover else SECONDARY
 
-        draw_round_rect(
-            self,
-            0.5,
-            0.5,
-            width - 0.5,
-            height - 0.5,
-            height / 2,
-            "" if fill == "transparent" else fill,
-            border,
-            max(1, theme.px(1)),
-        )
+        radius = height / 2
+        bw = max(1, theme.px(1))
+        track_fill = "" if fill == "transparent" else fill
+        # Full surface fill; border outline pinned to the outermost pixel
+        # rows/columns so no side (especially the bottom) is half-clipped.
+        draw_round_rect(self, 0, 0, width, height, radius, track_fill, "", 0)
+        draw_round_rect(self, 0, 0, width - 1, height - 1, radius, "", border, bw)
         knob_d = height - theme.px(8)
         travel = width - knob_d - theme.px(8)
         x = theme.px(4) + travel * self._position
@@ -1284,9 +1328,17 @@ class CheckRow(tk.Frame):
             self._note.pack(anchor="w", pady=(theme.px(2), 0))
         self.toggle = Toggle(self, variable, command, bg=base)
         self.toggle.pack(side="right", padx=(theme.px(16), 0))
-        bind_recursive(self, "<Button-1>", self._toggle_click)
-        bind_recursive(self, "<Enter>", self._on_enter)
-        bind_recursive(self, "<Leave>", self._on_leave)
+        self._bind_row(self, "<Button-1>", self._toggle_click)
+        self._bind_row(self, "<Enter>", self._on_enter)
+        self._bind_row(self, "<Leave>", self._on_leave)
+
+    def _bind_row(self, widget: tk.Misc, sequence: str, callback) -> None:
+        # The toggle keeps its own click handler, so skip it and its canvas.
+        if widget is self.toggle:
+            return
+        widget.bind(sequence, callback)
+        for child in widget.winfo_children():
+            self._bind_row(child, sequence, callback)
 
     def _on_enter(self, _event=None) -> None:
         if not self._hover:
@@ -1337,7 +1389,8 @@ class ScrollArea(tk.Frame):
         self._window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.canvas.configure(yscrollcommand=self._on_scroll)
         self.canvas.pack(side="left", fill="both", expand=True)
-        self.scrollbar.pack(side="right", fill="y", padx=(theme.px(2), 0))
+        # The scrollbar overlays the right edge. Showing or hiding it must
+        # never change the canvas width, or the layout can resize in a loop.
         self.inner.bind("<Configure>", self._on_inner)
         self.canvas.bind("<Configure>", self._on_canvas)
         self.bind("<Enter>", self._bind_wheel)
@@ -1353,9 +1406,14 @@ class ScrollArea(tk.Frame):
     def _on_scroll(self, first: str, last: str) -> None:
         self.scrollbar.set(first, last)
         if float(first) <= 0.001 and float(last) >= 0.999:
-            self.scrollbar.pack_forget()
-        elif not self.scrollbar.winfo_ismapped():
-            self.scrollbar.pack(side="right", fill="y", padx=(theme.px(2), 0))
+            if self.scrollbar.winfo_manager():
+                self.scrollbar.place_forget()
+        elif not self.scrollbar.winfo_manager():
+            self.scrollbar.place(
+                relx=1.0, rely=0.0, relheight=1.0,
+                x=-theme.px(2), anchor="ne",
+            )
+            self.scrollbar.lift()
 
     def _bind_wheel(self, _event: object = None) -> None:
         self.canvas.bind_all("<MouseWheel>", self._wheel)
@@ -1501,8 +1559,7 @@ class Tooltip:
             padx=theme.px(9),
             pady=theme.px(5),
         ).pack()
-        window.update_idletasks()
-        width = window.winfo_width()
+        width = window.winfo_reqwidth()
         window.geometry(f"+{x - width // 2}+{y}")
         self._window = window
 
@@ -1520,11 +1577,24 @@ class Tooltip:
 
 
 class ToastManager:
-    """Small confirmations that stack above the footer and fade out."""
+    """Compact confirmations pinned to the top-right corner of the window."""
 
     def __init__(self, root: tk.Misc) -> None:
         self.root = root
         self.items: list[tk.Toplevel] = []
+        self._sizes: dict[tk.Toplevel, tuple[int, int]] = {}
+        try:
+            self.root.bind("<Configure>", self._on_root_event, add="+")
+            self.root.bind("<Map>", self._on_root_event, add="+")
+            self.root.bind("<Unmap>", self._on_root_event, add="+")
+        except Exception:
+            pass
+
+    def _on_root_event(self, event: tk.Event) -> None:
+        # A toplevel is in every child's bind tags. Move only on its own events.
+        if str(event.widget) != str(self.root):
+            return
+        self._reposition()
 
     def show(
         self,
@@ -1537,8 +1607,10 @@ class ToastManager:
         if not self.root.winfo_viewable():
             return
         try:
-            width = min(theme.px(430), max(theme.px(250), text_width(message, 9.5) + theme.px(76)))
-            height = theme.px(50)
+            text_font = theme.font(9.5, "bold")
+            text_px = text_width(message, 9.5, "bold")
+            width = min(theme.px(390), max(theme.px(236), text_px + theme.px(84)))
+            height = theme.px(52)
             window = tk.Toplevel(self.root)
             window.overrideredirect(True)
             window.attributes("-topmost", True)
@@ -1552,44 +1624,106 @@ class ToastManager:
                 highlightthickness=0, bd=0,
             )
             canvas.pack()
+
+            bw = max(1, theme.px(1))
+            radius = theme.px(9)
+            # Raised surface with a hairline edge and a faint top highlight.
+            draw_round_rect(canvas, 0, 0, width, height, radius, CARD_ALT, "", 0)
             draw_round_rect(
-                canvas, 0.5, 0.5, width - 0.5, height - 0.5,
-                theme.px(theme.RADIUS_MD), CARD_ALT, BORDER_STRONG,
-                max(1, theme.px(1)),
+                canvas, 0, 0, width - 1, height - 1, radius, "", BORDER_STRONG, bw
             )
-            accent_w = theme.px(3)
+            canvas.create_line(
+                radius, bw, width - radius, bw,
+                fill=theme.mix(CARD_ALT, "#FFFFFF", 0.10),
+            )
+
+            # Tone tile with the state glyph, centered on the left.
+            tile = theme.px(26)
+            tile_x = theme.px(13)
+            tile_y = (height - tile) / 2 - theme.px(2)
+            tile_fill = theme.mix(CARD_ALT, tone, 0.16)
+            tile_edge = theme.mix(tile_fill, tone, 0.34)
             draw_round_rect(
-                canvas,
-                theme.px(9),
-                theme.px(12),
-                theme.px(9) + accent_w,
-                height - theme.px(12),
-                accent_w / 2,
-                tone,
-                tone,
+                canvas, tile_x, tile_y, tile_x + tile, tile_y + tile,
+                theme.px(7), tile_fill, tile_edge, bw,
             )
             if icons.available():
                 canvas.create_text(
-                    theme.px(28),
-                    height / 2,
-                    text=icons.glyph(icon),
-                    fill=tone,
-                    font=theme.icon(13),
+                    tile_x + tile / 2, tile_y + tile / 2 + theme.px(1),
+                    text=icons.glyph(icon), fill=tone, font=theme.icon(11),
                 )
+            else:
+                dot = theme.px(4)
+                cx = tile_x + tile / 2
+                cy = tile_y + tile / 2
+                canvas.create_oval(
+                    cx - dot / 2, cy - dot / 2, cx + dot / 2, cy + dot / 2,
+                    fill=tone, outline="",
+                )
+
             canvas.create_text(
-                theme.px(48),
-                height / 2,
+                theme.px(50),
+                height / 2 - theme.px(3),
                 text=message,
                 fill=TEXT,
-                font=theme.font(9.5, "bold"),
+                font=text_font,
                 anchor="w",
                 width=width - theme.px(64),
             )
+
+            # Lifetime bar at the bottom edge.
+            bar_y = height - theme.px(8)
+            bar_w = max(1, theme.px(2))
+            bar_left = theme.px(14)
+            bar_right = width - theme.px(14)
+            canvas.create_line(
+                bar_left, bar_y, bar_right, bar_y,
+                fill=theme.mix(CARD_ALT, BORDER_STRONG, 0.55),
+                width=bar_w, capstyle="round",
+            )
+            canvas.create_line(
+                bar_left, bar_y, bar_right, bar_y,
+                fill=tone, width=bar_w, capstyle="round", tags="toast_progress",
+            )
+
             self.items.append(window)
+            self._sizes[window] = (width, height)
             self._reposition()
             window.attributes("-alpha", 0.0)
             self._fade(window, 0.0, 1.0)
+            self._countdown(
+                window, canvas, bar_left, bar_right, bar_y,
+                max(1, int(duration)), time.monotonic(),
+            )
             window.after(duration, lambda: self._dismiss(window))
+        except Exception:
+            pass
+
+    def _countdown(
+        self,
+        window: tk.Toplevel,
+        canvas: tk.Canvas,
+        left: float,
+        right: float,
+        y: float,
+        duration: int,
+        started: float,
+    ) -> None:
+        try:
+            if not window.winfo_exists():
+                return
+            elapsed = (time.monotonic() - started) * 1000.0
+            fraction = max(0.0, 1.0 - elapsed / duration)
+            canvas.coords(
+                "toast_progress", left, y, left + (right - left) * fraction, y
+            )
+            if fraction > 0.0:
+                window.after(
+                    40,
+                    lambda: self._countdown(
+                        window, canvas, left, right, y, duration, started
+                    ),
+                )
         except Exception:
             pass
 
@@ -1604,6 +1738,7 @@ class ToastManager:
                 window.destroy()
                 if window in self.items:
                     self.items.remove(window)
+                self._sizes.pop(window, None)
                 self._reposition()
         except Exception:
             pass
@@ -1613,17 +1748,30 @@ class ToastManager:
 
     def _reposition(self) -> None:
         try:
+            if not self.items:
+                return
+            if self.root.state() == "iconic" or not self.root.winfo_viewable():
+                for window in self.items:
+                    try:
+                        window.withdraw()
+                    except Exception:
+                        pass
+                return
             root_x = self.root.winfo_rootx()
             root_y = self.root.winfo_rooty()
             root_w = self.root.winfo_width()
-            root_h = self.root.winfo_height()
+            margin = theme.px(16)
+            # Below the 58 px top bar and its hairline, inside the page area.
+            top = root_y + theme.px(58 + 1 + 12)
             offset = 0
             for window in reversed(self.items):
-                window.update_idletasks()
-                width = window.winfo_width()
-                height = window.winfo_height()
-                x = root_x + root_w - width - theme.px(24)
-                y = root_y + root_h - height - theme.px(58) - offset
+                try:
+                    window.deiconify()
+                except Exception:
+                    pass
+                width, height = self._sizes.get(window, (theme.px(300), theme.px(52)))
+                x = root_x + root_w - width - margin
+                y = top + offset
                 window.geometry(f"+{x}+{y}")
                 offset += height + theme.px(8)
         except Exception:
@@ -1636,6 +1784,7 @@ class ToastManager:
             except Exception:
                 pass
         self.items.clear()
+        self._sizes.clear()
 
 
 # ------------------------------------------------------------------ busy line

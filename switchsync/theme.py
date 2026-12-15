@@ -136,18 +136,19 @@ def has_family(name: str) -> bool:
 
 
 def rounded_points(
-    x1: float, y1: float, x2: float, y2: float, radius: float, steps: int = 5
+    x1: float, y1: float, x2: float, y2: float, radius: float, steps: int = 8
 ) -> list[float]:
     """Coordinates for a smooth rounded rectangle polygon."""
     radius = max(0, min(radius, (x2 - x1) / 2, (y2 - y1) / 2))
     if radius <= 0:
         return [x1, y1, x2, y1, x2, y2, x1, y2]
     points: list[float] = []
+    # Canvas coordinates: y increases downward, so corners use screen angles.
     corners = (
-        (x2 - radius, y1, 270, 360),  # top right
-        (x2 - radius, y2 - radius, 0, 90),  # bottom right
-        (x1, y2 - radius, 90, 180),  # bottom left
-        (x1, y1, 180, 270),  # top left
+        (x2 - radius, y1 + radius, -90, 0),    # top right
+        (x2 - radius, y2 - radius, 0, 90),     # bottom right
+        (x1 + radius, y2 - radius, 90, 180),   # bottom left
+        (x1 + radius, y1 + radius, 180, 270),  # top left
     )
     import math
 

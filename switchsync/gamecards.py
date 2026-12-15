@@ -123,7 +123,8 @@ class GameCardGrid(tk.Frame):
         self._window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.canvas.configure(yscrollcommand=self._on_scroll)
         self.canvas.pack(side="left", fill="both", expand=True)
-        self.scrollbar.pack(side="right", fill="y", padx=(theme.px(2), 0))
+        # The scrollbar overlays the right edge. Showing or hiding it must
+        # never change the canvas width, or the layout can resize in a loop.
 
         self.inner.bind("<Configure>", self._on_inner)
         self.canvas.bind("<Configure>", self._on_canvas)
@@ -143,9 +144,14 @@ class GameCardGrid(tk.Frame):
     def _on_scroll(self, first: str, last: str) -> None:
         self.scrollbar.set(first, last)
         if float(first) <= 0.001 and float(last) >= 0.999:
-            self.scrollbar.pack_forget()
-        elif not self.scrollbar.winfo_ismapped():
-            self.scrollbar.pack(side="right", fill="y", padx=(theme.px(2), 0))
+            if self.scrollbar.winfo_manager():
+                self.scrollbar.place_forget()
+        elif not self.scrollbar.winfo_manager():
+            self.scrollbar.place(
+                relx=1.0, rely=0.0, relheight=1.0,
+                x=-theme.px(2), anchor="ne",
+            )
+            self.scrollbar.lift()
 
     def _bind_wheel(self, _event: object = None) -> None:
         self.canvas.bind_all("<MouseWheel>", self._wheel)
