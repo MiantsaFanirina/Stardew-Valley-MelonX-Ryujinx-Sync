@@ -299,7 +299,7 @@ def _bg_of(widget: tk.Misc) -> str:
 
 _KINDS = {
     "primary": (ACCENT, ACCENT, "#0B0C12", ACCENT_HOVER, ACCENT_HOVER, ACCENT_PRESSED),
-    "secondary": (CARD_ALT, BORDER_STRONG, TEXT, CARD_HOVER, BORDER_STRONG, CARD_HOVER),
+    "secondary": (CARD_ALT, BORDER, TEXT, CARD_HOVER, BORDER_STRONG, CARD_HOVER),
     "ghost": (None, None, SECONDARY, CARD_ALT, None, CARD_HOVER),
     "outline": (None, BORDER, SECONDARY, CARD_ALT, BORDER_STRONG, CARD_HOVER),
     "danger": (RED_SOFT, "#46212A", RED, "#3A1A21", "#5A2732", "#3A1A21"),
@@ -773,6 +773,7 @@ class TextInput(tk.Frame):
         self._base = base
         self._fill = fill
         self._focused = False
+        self._hover = False
         self._icon = icon
         self._canvas = tk.Canvas(
             self, bg=base, highlightthickness=0, bd=0, takefocus=False
@@ -813,10 +814,17 @@ class TextInput(tk.Frame):
         self.hint.bind("<Button-1>", lambda _e: self.entry.focus_set())
         self.entry.bind("<FocusIn>", self._on_focus_in)
         self.entry.bind("<FocusOut>", self._on_focus_out)
+        self.entry.bind("<Enter>", lambda _e: self._set_hover(True))
+        self.entry.bind("<Leave>", lambda _e: self._set_hover(False))
         variable.trace_add("write", lambda *_: self._refresh_hint())
         self.bind("<Configure>", self._draw)
         self._draw()
         self._refresh_hint()
+
+    def _set_hover(self, value: bool) -> None:
+        if self._hover != value:
+            self._hover = value
+            self._draw()
 
     def _draw(self, _event: object = None) -> None:
         width = self.winfo_width()
@@ -824,7 +832,15 @@ class TextInput(tk.Frame):
         if width <= 1 or height <= 1:
             return
         self._canvas.delete("all")
-        border = ACCENT if self._focused else BORDER
+        if self._focused:
+            border = ACCENT
+            outline_w = max(1, theme.px(1))
+        elif self._hover:
+            border = BORDER_STRONG
+            outline_w = max(1, theme.px(1))
+        else:
+            border = BORDER
+            outline_w = max(1, theme.px(1))
         draw_round_rect(
             self._canvas,
             0.5,
@@ -834,14 +850,14 @@ class TextInput(tk.Frame):
             theme.px(theme.RADIUS_SM),
             self._fill,
             border,
-            max(1, theme.px(1)),
+            outline_w,
         )
         if self._icon and icons.available():
             self._canvas.create_text(
                 theme.px(12),
                 height / 2,
                 text=icons.glyph(self._icon),
-                fill=ACCENT if self._focused else FAINT,
+                fill=ACCENT if self._focused else MUTED,
                 font=theme.icon(10.5),
                 anchor="w",
             )
@@ -871,6 +887,175 @@ class TextInput(tk.Frame):
             self.hint.place_forget()
 
 
+class NumberInput(tk.Frame):
+    """A numeric field with stepper controls. Stores value as text in `variable`."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        variable: tk.StringVar,
+        *,
+        minimum: float = 0,
+        maximum: float = 999999,
+        step: float = 1,
+        integer: bool = False,
+        suffix: str = "",
+        width: int = 10,
+        height: int = 34,
+        bg: str | None = None,
+        fill: str = CARD,
+    ) -> None:
+        base = bg if bg is not None else _bg_of(parent)
+        super().__init__(parent, bg=base, bd=0, highlightthickness=0)
+        self.variable = variable
+        self.minimum = minimum
+        self.maximum = maximum
+        self.step = step
+        self.integer = integer
+        self.suffix = suffix
+        self._base = base
+        self._fill = fill
+        self._focused = False
+        self._hover = False
+        self.configure(width=theme.px(max(92, int(width * 7.4))), height=theme.px(height))
+        self.pack_propagate(False)
+
+        self._canvas = tk.Canvas(self, bg=base, highlightthickness=0, bd=0, takefocus=False)
+        self._canvas.place(x=0, y=0, relwidth=1, relheight=1)
+
+        inner = tk.Frame(self, bg=fill)
+        inner.pack(fill="both", expand=True, padx=theme.px(1), pady=theme.px(1))
+
+        self.entry = tk.Entry(
+            inner,
+            textvariable=variable,
+            bg=fill,
+            fg=TEXT,
+            insertbackground=ACCENT,
+            selectbackground=ACCENT_SOFT,
+            selectforeground=TEXT,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            font=theme.font(10),
+            justify="left",
+        )
+        self.entry.pack(side="left", fill="both", expand=True, padx=(theme.px(10), 0))
+
+        if suffix:
+            tk.Label(inner, text=suffix, bg=fill, fg=FAINT, font=theme.font(8.5)).pack(
+                side="left", padx=(0, theme.px(4))
+            )
+
+        controls = tk.Frame(inner, bg=fill)
+        controls.pack(side="right", padx=(theme.px(4), theme.px(4)), pady=theme.px(4))
+        self.btn_up = self._step_button(controls, "chevron-up", lambda: self._bump(self.step))
+        self.btn_up.pack(side="top")
+        self.btn_down = self._step_button(controls, "chevron-down", lambda: self._bump(-self.step))
+        self.btn_down.pack(side="top", pady=(theme.px(2), 0))
+
+        for widget in (self.entry, inner, controls):
+            widget.bind("<Enter>", lambda _e: self._set_hover(True))
+            widget.bind("<Leave>", self._maybe_leave)
+        self.entry.bind("<FocusIn>", self._on_focus_in)
+        self.entry.bind("<FocusOut>", self._on_focus_out)
+        self.entry.bind("<MouseWheel>", self._on_wheel)
+        self.entry.bind("<Up>", lambda _e: (self._bump(self.step), "break")[1])
+        self.entry.bind("<Down>", lambda _e: (self._bump(-self.step), "break")[1])
+        self.bind("<Configure>", self._draw)
+        self._draw()
+
+    def _step_button(self, parent: tk.Misc, icon_name: str, command: Callable[[], None]) -> tk.Canvas:
+        size = theme.px(14)
+        c = tk.Canvas(parent, width=size, height=size, bg=self._fill, highlightthickness=0, bd=0, cursor="hand2")
+        glyph = icons.glyph(icon_name) if icons.available() else ("+" if "up" in icon_name else "-")
+        item = c.create_text(size / 2, size / 2, text=glyph, fill=MUTED, font=theme.icon(8))
+
+        def on_enter(_e=None):
+            c.itemconfigure(item, fill=TEXT)
+        def on_leave(_e=None):
+            c.itemconfigure(item, fill=MUTED)
+        def on_click(_e=None):
+            self.entry.focus_set()
+            command()
+        c.bind("<Enter>", on_enter)
+        c.bind("<Leave>", on_leave)
+        c.bind("<Button-1>", on_click)
+        return c
+
+    def _maybe_leave(self, _event=None) -> None:
+        # keep hover if pointer is still inside widget bounds
+        x = self.winfo_pointerx() - self.winfo_rootx()
+        y = self.winfo_pointery() - self.winfo_rooty()
+        inside = 0 <= x <= self.winfo_width() and 0 <= y <= self.winfo_height()
+        self._set_hover(inside)
+
+    def _set_hover(self, value: bool) -> None:
+        if self._hover != value:
+            self._hover = value
+            self._draw()
+
+    def _on_focus_in(self, _event=None) -> None:
+        self._focused = True
+        self._draw()
+
+    def _on_focus_out(self, _event=None) -> None:
+        self._focused = False
+        self._normalize()
+        self._draw()
+
+    def _on_wheel(self, event) -> str:
+        if not self._focused:
+            return ""
+        delta = event.delta if hasattr(event, "delta") else 0
+        if delta > 0:
+            self._bump(self.step)
+        elif delta < 0:
+            self._bump(-self.step)
+        return "break"
+
+    def _parse(self) -> float | None:
+        raw = self.variable.get().strip().replace(",", ".")
+        if not raw:
+            return None
+        try:
+            return float(raw)
+        except ValueError:
+            return None
+
+    def _format(self, value: float) -> str:
+        value = max(self.minimum, min(self.maximum, value))
+        if self.integer:
+            return str(int(round(value)))
+        # keep compact formatting
+        text = f"{value:.4f}".rstrip("0").rstrip(".")
+        return text or "0"
+
+    def _normalize(self) -> None:
+        value = self._parse()
+        if value is None:
+            return
+        self.variable.set(self._format(value))
+
+    def _bump(self, delta: float) -> None:
+        value = self._parse()
+        if value is None:
+            value = self.minimum
+        self.variable.set(self._format(value + delta))
+
+    def _draw(self, _event=None) -> None:
+        width = self.winfo_width()
+        height = self.winfo_height()
+        if width <= 1 or height <= 1:
+            return
+        self._canvas.delete("all")
+        border = ACCENT if self._focused else (BORDER_STRONG if self._hover else BORDER)
+        draw_round_rect(
+            self._canvas, 0.5, 0.5, width - 0.5, height - 0.5,
+            theme.px(theme.RADIUS_SM), self._fill, border, max(1, theme.px(1)),
+        )
+
+
 class SearchField(TextInput):
     def __init__(
         self,
@@ -892,7 +1077,7 @@ class SearchField(TextInput):
 
 
 class Toggle(tk.Canvas):
-    """A real switch. Space toggles it when focused."""
+    """A Fluent-style switch. Space toggles it when focused."""
 
     def __init__(
         self,
@@ -907,11 +1092,15 @@ class Toggle(tk.Canvas):
         self.command = command
         self._hover = False
         self._focus = False
+        self._enabled = True
+        self._busy = False
+        self._busy_phase = 0
+        self._busy_after: str | None = None
         self._position = 1.0 if variable.get() else 0.0
         super().__init__(
             parent,
-            width=theme.px(40),
-            height=theme.px(23),
+            width=theme.px(44),
+            height=theme.px(22),
             bg=base,
             highlightthickness=0,
             bd=0,
@@ -937,11 +1126,14 @@ class Toggle(tk.Canvas):
         self._draw()
 
     def _click(self, _event: object = None) -> None:
+        if not self._enabled or self._busy:
+            return
         self.focus_set()
         self._set(not self.variable.get())
 
     def _key(self, _event: object = None) -> str:
-        self._set(not self.variable.get())
+        if self._enabled and not self._busy:
+            self._set(not self.variable.get())
         return "break"
 
     def _set(self, value: bool) -> None:
@@ -952,7 +1144,7 @@ class Toggle(tk.Canvas):
             self.command()
 
     def _animate(self, target: float) -> None:
-        step = 0.18 if target > self._position else -0.18
+        step = 0.2 if target > self._position else -0.2
         self._position = max(0.0, min(1.0, self._position + step))
         self._draw()
         if abs(self._position - target) > 0.001:
@@ -964,14 +1156,50 @@ class Toggle(tk.Canvas):
             self._position = 1.0 if value else 0.0
             self._draw()
 
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = bool(enabled)
+        self.configure(cursor="hand2" if self._enabled and not self._busy else "arrow")
+        self._draw()
+
+    def set_busy(self, busy: bool) -> None:
+        self._busy = bool(busy)
+        if self._busy_after is not None:
+            try:
+                self.after_cancel(self._busy_after)
+            except Exception:
+                pass
+            self._busy_after = None
+        self.configure(cursor="arrow" if self._busy or not self._enabled else "hand2")
+        if self._busy:
+            self._tick_busy()
+        else:
+            self._draw()
+
+    def _tick_busy(self) -> None:
+        if not self._busy:
+            return
+        self._busy_phase = (self._busy_phase + 1) % 24
+        self._draw()
+        self._busy_after = self.after(45, self._tick_busy)
+
     def _draw(self) -> None:
         self.delete("all")
-        width = self.winfo_width() or theme.px(40)
-        height = self.winfo_height() or theme.px(23)
-        if self._position > 0.5:
-            track = ACCENT if not self._hover else ACCENT_HOVER
+        width = self.winfo_width() or theme.px(44)
+        height = self.winfo_height() or theme.px(22)
+        on = self._position > 0.5
+        if not self._enabled:
+            border = BORDER
+            fill = CARD_ALT if on else "transparent"
+            knob = FAINT
+        elif on:
+            fill = ACCENT_HOVER if self._hover else ACCENT
+            border = fill
+            knob = "#FFFFFF"
         else:
-            track = BORDER_STRONG if self._hover else "#262D3A"
+            fill = "transparent"
+            border = SECONDARY if self._hover else MUTED
+            knob = TEXT if self._hover else SECONDARY
+
         draw_round_rect(
             self,
             0.5,
@@ -979,31 +1207,37 @@ class Toggle(tk.Canvas):
             width - 0.5,
             height - 0.5,
             height / 2,
-            track,
-            track,
+            "" if fill == "transparent" else fill,
+            border,
             max(1, theme.px(1)),
         )
-        knob = height - theme.px(6)
-        travel = width - knob - theme.px(6)
-        x = theme.px(3) + travel * self._position
-        self.create_oval(
-            x,
-            theme.px(3),
-            x + knob,
-            theme.px(3) + knob,
-            fill="#FFFFFF" if self._position > 0.5 else "#C6CDD9",
-            outline="",
-        )
+        knob_d = height - theme.px(8)
+        travel = width - knob_d - theme.px(8)
+        x = theme.px(4) + travel * self._position
+        y = (height - knob_d) / 2
+        self.create_oval(x, y, x + knob_d, y + knob_d, fill=knob, outline="")
+        if self._busy:
+            # small spinner at the trailing side of the knob
+            cx = x + knob_d / 2
+            cy = y + knob_d / 2
+            r = max(2, knob_d / 2 - theme.px(3))
+            a0 = self._busy_phase * 15
+            self.create_arc(
+                cx - r, cy - r, cx + r, cy + r,
+                start=a0, extent=220,
+                style="arc", outline=ACCENT if not on else "#FFFFFF",
+                width=max(1, theme.px(1)),
+            )
         if self._focus:
             draw_round_rect(
                 self,
-                1.5,
-                1.5,
-                width - 1.5,
-                height - 1.5,
-                height / 2,
+                2.5,
+                2.5,
+                width - 2.5,
+                height - 2.5,
+                max(0, height / 2 - 2),
                 "",
-                ACCENT_HOVER,
+                ACCENT,
                 max(1, theme.px(1)),
             )
 
@@ -1023,18 +1257,21 @@ class CheckRow(tk.Frame):
     ) -> None:
         base = bg if bg is not None else _bg_of(parent)
         super().__init__(parent, bg=base)
+        self._hover = False
         words = tk.Frame(self, bg=base)
         words.pack(side="left", fill="x", expand=True)
-        tk.Label(
+        self._title = tk.Label(
             words,
             text=title,
             bg=base,
             fg=TEXT,
             font=theme.font(10, "bold"),
             anchor="w",
-        ).pack(anchor="w")
+        )
+        self._title.pack(anchor="w")
+        self._note = None
         if note:
-            tk.Label(
+            self._note = tk.Label(
                 words,
                 text=note,
                 bg=base,
@@ -1043,13 +1280,34 @@ class CheckRow(tk.Frame):
                 anchor="w",
                 justify="left",
                 wraplength=theme.px(520),
-            ).pack(anchor="w", pady=(theme.px(2), 0))
+            )
+            self._note.pack(anchor="w", pady=(theme.px(2), 0))
         self.toggle = Toggle(self, variable, command, bg=base)
         self.toggle.pack(side="right", padx=(theme.px(16), 0))
         bind_recursive(self, "<Button-1>", self._toggle_click)
+        bind_recursive(self, "<Enter>", self._on_enter)
+        bind_recursive(self, "<Leave>", self._on_leave)
+
+    def _on_enter(self, _event=None) -> None:
+        if not self._hover:
+            self._hover = True
+            self._title.configure(fg=ACCENT_TEXT)
+
+    def _on_leave(self, _event=None) -> None:
+        x = self.winfo_pointerx() - self.winfo_rootx()
+        y = self.winfo_pointery() - self.winfo_rooty()
+        inside = 0 <= x <= self.winfo_width() and 0 <= y <= self.winfo_height()
+        if not inside and self._hover:
+            self._hover = False
+            self._title.configure(fg=TEXT)
 
     def _toggle_click(self, event: tk.Event) -> None:
+        # let the toggle handle its own click; only toggle when the row/labels are clicked
         if event.widget is self.toggle:
+            return
+        if str(event.widget).startswith(str(self.toggle)):
+            return
+        if getattr(self.toggle, '_busy', False) or not getattr(self.toggle, '_enabled', True):
             return
         self.toggle.focus_set()
         self.toggle._set(not self.toggle.variable.get())

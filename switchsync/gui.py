@@ -117,6 +117,7 @@ from .widgets import (
     CheckRow,
     EmptyState,
     LinkButton,
+    NumberInput,
     Pill,
     ScrollArea,
     SearchField,
@@ -815,8 +816,9 @@ class SwitchSyncApp:
                 self.busy_bar.start()
             except Exception:
                 pass
+            self._set_busy_state(True, label)
             if not quiet:
-                self._set_status(label + "…")
+                self._set_status(label + "...")
 
         def worker() -> None:
             try:
@@ -839,6 +841,7 @@ class SwitchSyncApp:
             self.busy_bar.pack_forget()
         except Exception:
             pass
+        self._set_busy_state(False)
 
     def _drain_results(self) -> None:
         try:
@@ -861,6 +864,46 @@ class SwitchSyncApp:
         except queue.Empty:
             pass
         self.results_after = self.root.after(100, self._drain_results)
+
+    def _set_busy_state(self, busy: bool, label: str | None = None) -> None:
+        # Global actions
+        for name in ("btn_sync", "btn_check", "btn_start"):
+            btn = getattr(self, name, None)
+            if btn is not None:
+                try:
+                    if name == "btn_sync":
+                        btn.set_enabled((not busy) and (not self.ryujinx_running))
+                    elif name == "btn_start":
+                        btn.set_enabled((not busy) and (not self.service_running))
+                    else:
+                        btn.set_enabled(not busy)
+                except Exception:
+                    pass
+        # Toggle rows show a small spinner + disabled while the action runs
+        for attr, labels in (
+            ("check_background", {"Changing background sync", "Starting background sync", "Stopping background sync"}),
+            ("check_startup", {"Installing startup", "Removing startup"}),
+        ):
+            row = getattr(self, attr, None)
+            toggle = getattr(row, "toggle", None)
+            if toggle is None:
+                continue
+            is_this = busy and label in labels
+            try:
+                toggle.set_busy(is_this)
+                toggle.set_enabled(not busy or is_this)
+            except Exception:
+                pass
+        # Also gate the setting save/restart controls during work
+        for name in ("btn_restart",):
+            btn = getattr(self, name, None)
+            if btn is not None:
+                try:
+                    btn.set_enabled(not busy)
+                except Exception:
+                    pass
+        if busy and label:
+            self._set_status(label + "...")
 
     # ------------------------------------------------------------------- home
 
@@ -1982,15 +2025,15 @@ class SwitchSyncApp:
         grid.pack(fill="x")
         for column in range(3):
             grid.grid_columnconfigure(column, weight=1, uniform="settings")
-        fields = (
-            ("Open delay (seconds)", self.var_open_delay),
-            ("Close delay (seconds)", self.var_close_delay),
-            ("Poll interval (seconds)", self.var_poll),
-            ("Idle check (seconds)", self.var_idle),
-            ("Backups kept per game", self.var_history),
-            ("Minimum free space (MB)", self.var_free),
+        number_fields = (
+            ("Open delay", self.var_open_delay, 0, 3600, 1, False, "sec"),
+            ("Close delay", self.var_close_delay, 0, 3600, 1, False, "sec"),
+            ("Poll interval", self.var_poll, 0.25, 60, 0.25, False, "sec"),
+            ("Idle check", self.var_idle, 1, 3600, 1, False, "sec"),
+            ("Backups kept per game", self.var_history, 1, 999, 1, True, ""),
+            ("Minimum free space", self.var_free, 0, 65536, 64, True, "MB"),
         )
-        for index, (text, variable) in enumerate(fields):
+        for index, (text, variable, minimum, maximum, step, integer, suffix) in enumerate(number_fields):
             row, column = divmod(index, 3)
             cell = tk.Frame(grid, bg=CARD)
             cell.grid(
@@ -2000,8 +2043,9 @@ class SwitchSyncApp:
             _label(
                 cell, text.upper(), size=8, bold=True, color=MUTED, bg=CARD
             ).pack(anchor="w", pady=(0, theme.px(5)))
-            TextInput(
-                cell, variable, width=10, height=34, bg=CARD,
+            NumberInput(
+                cell, variable, minimum=minimum, maximum=maximum, step=step,
+                integer=integer, suffix=suffix, width=10, height=36, bg=CARD, fill=CARD,
             ).pack(fill="x")
 
         self._entry_block(
@@ -2093,14 +2137,16 @@ class SwitchSyncApp:
         save_bar.pack(
             fill="x", padx=theme.px(SPACE_XL), pady=(theme.px(SPACE_XS), theme.px(SPACE_XXL))
         )
-        Button(
+        self.btn_save_settings = Button(
             save_bar, "Save settings", self.save_settings, "primary",
             icon="check", height=38, bg=BG_SOFT,
-        ).pack(side="left")
-        Button(
+        )
+        self.btn_save_settings.pack(side="left")
+        self.btn_restart = Button(
             save_bar, "Restart background sync", self.restart_service, "secondary",
             icon="refresh-ccw", height=38, bg=BG_SOFT,
-        ).pack(side="left", padx=(theme.px(SPACE_SM), 0))
+        )
+        self.btn_restart.pack(side="left", padx=(theme.px(SPACE_SM), 0))
         _label(
             save_bar,
             "Changes to folders or timings apply to the hidden watcher after a restart.",

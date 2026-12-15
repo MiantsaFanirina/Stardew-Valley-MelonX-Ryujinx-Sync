@@ -26,39 +26,39 @@ from pathlib import Path
 
 # ------------------------------------------------------------------ palette
 
-BG = "#090A0E"  # the window canvas
-BG_SOFT = "#0C0E13"  # page background behind cards
-SIDEBAR = "#0B0D12"  # navigation rail
-CARD = "#11141B"  # cards, panels, inputs
-CARD_ALT = "#161A23"  # raised rows, hovered cards
-CARD_HOVER = "#1A1F2A"
-BORDER = "#202632"  # 1 px hairlines
-BORDER_STRONG = "#2C3442"  # hovered borders, separators that need weight
+BG = "#0A0B10"  # the window canvas
+BG_SOFT = "#0D1016"  # page background behind cards
+SIDEBAR = "#0B0D13"  # navigation rail
+CARD = "#12161D"  # cards, panels, inputs
+CARD_ALT = "#171C25"  # raised rows, hovered cards
+CARD_HOVER = "#1B2130"
+BORDER = "#232A36"  # 1 px hairlines
+BORDER_STRONG = "#343D4D"  # hovered borders, separators that need weight
 
-TEXT = "#F1F4FA"
-SECONDARY = "#B9C1CF"
-MUTED = "#8B94A6"
-FAINT = "#626C7D"
+TEXT = "#F3F5F8"
+SECONDARY = "#C2C9D6"
+MUTED = "#909AAA"
+FAINT = "#6A7383"
 
-ACCENT = "#7C8CFF"
-ACCENT_HOVER = "#93A1FF"
-ACCENT_PRESSED = "#5E6EE8"
-ACCENT_SOFT = "#1A2040"
-ACCENT_TEXT = "#B3BEFF"
+ACCENT = "#6F86FF"
+ACCENT_HOVER = "#8A9DFF"
+ACCENT_PRESSED = "#5A6FE0"
+ACCENT_SOFT = "#18203A"
+ACCENT_TEXT = "#C2CCFF"
 
-GREEN = "#4ADE80"
-GREEN_SOFT = "#10281C"
-AMBER = "#F5B85C"
-AMBER_SOFT = "#2A2011"
-RED = "#F87185"
-RED_SOFT = "#2B1419"
+GREEN = "#57D38C"
+GREEN_SOFT = "#11261C"
+AMBER = "#EFB45A"
+AMBER_SOFT = "#2A2112"
+RED = "#F06B7F"
+RED_SOFT = "#2A1419"
 BLUE = "#6AAEFF"
 BLUE_SOFT = "#111F33"
 VIOLET = "#B78CFF"
 VIOLET_SOFT = "#211735"
 
-TERMINAL_BG = "#0A0C10"
-TERMINAL_FG = "#B9C4D4"
+TERMINAL_BG = "#0A0D12"
+TERMINAL_FG = "#C0CAD8"
 
 # Spacing, in logical pixels. Use px() for real coordinates.
 SPACE_XS = 4
@@ -68,11 +68,11 @@ SPACE_LG = 16
 SPACE_XL = 24
 SPACE_XXL = 32
 
-RADIUS_XS = 6
-RADIUS_SM = 9
-RADIUS_MD = 12
-RADIUS_LG = 16
-RADIUS_XL = 20
+RADIUS_XS = 4
+RADIUS_SM = 6
+RADIUS_MD = 8
+RADIUS_LG = 12
+RADIUS_XL = 16
 
 SIDEBAR_WIDTH = 238
 CONTENT_MAX = 1320
