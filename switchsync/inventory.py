@@ -20,6 +20,20 @@ from .identity import SaveIdentity, SaveIdentityError, read_save_identity
 SKIP_NAMES = {".lock", "desktop.ini", "Thumbs.db"}
 HEADER_NAMES = {"ExtraData0", "ExtraData1"}
 
+# Files that are configuration or an index, not game progress. A save folder
+# that holds only these is an empty stub: the game was opened, or a folder was
+# copied, but no real save exists yet. Such a stub is not a save on a device.
+NON_SAVE_NAMES = {
+    "gameusersettings.ini",
+    "savegamelist",
+    "steam_autocloud.vdf",
+    "settings.ini",
+    "config.ini",
+    "desktop.ini",
+    "thumbs.db",
+}
+MIN_SAVE_FILE_BYTES = 64
+
 FILE_ATTRIBUTE_OFFLINE = 0x1000
 FILE_ATTRIBUTE_RECALL_ON_OPEN = 0x00040000
 FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x00400000
@@ -143,6 +157,28 @@ def content_files(save_dir: Path, icloud: bool = False) -> dict[str, Path]:
     return files
 
 
+def has_real_save(location: SaveLocation) -> bool:
+    """True when the save holds real game progress.
+
+    A header-only folder and a folder with only configuration files (an
+    empty stub) are not a save on that device. A game is listed only when
+    both devices hold real progress.
+    """
+    try:
+        files = content_files(location.path, icloud=True)
+    except OSError:
+        return False
+    for path in files.values():
+        if path.name.lower() in NON_SAVE_NAMES:
+            continue
+        try:
+            if path.stat().st_size >= MIN_SAVE_FILE_BYTES:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def has_content(location: SaveLocation) -> bool:
     """True when the save folder holds game files, not only a header.
 
@@ -260,85 +296,104 @@ def _overlap(left: SaveShape, right: SaveShape) -> tuple[float, float]:
     return jaccard, same_size / len(shared)
 
 
-def _pair_score(cloud: SaveLocation, pc: SaveLocation) -> float | None:
-    """Score one possible pair, or None when the two saves are not the same.
+def _shape_identical(left: SaveLocation, right: SaveLocation) -> bool:
+    """True when both saves hold exactly the same file names and sizes."""
+    left_shape = save_shape(left)
+    right_shape = save_shape(right)
+    if not left_shape.names or not right_shape.names:
+        return False
+    return left_shape.sizes == right_shape.sizes
 
-    The files decide first. The same game on both devices holds the same file
-    names, so a high name overlap with equal sizes is proof enough even when
-    the header title id differs or is missing. The title id is the fallback
-    when the files cannot tell, for example an empty save.
+
+def _freshness(location: SaveLocation) -> float:
+    """Newest write time of the save's content files."""
+    newest = 0.0
+    for path in content_files(location.path, icloud=True).values():
+        try:
+            newest = max(newest, path.stat().st_mtime)
+        except OSError:
+            continue
+    if newest == 0.0:
+        try:
+            newest = location.path.stat().st_mtime
+        except OSError:
+            newest = 0.0
+    return newest
+
+
+def _newest_save(locations: list[SaveLocation]) -> SaveLocation:
+    """The folder the game is most likely using right now.
+
+    A game can own more than one save folder with the same title id, for
+    example a stale folder left by an earlier sync. The emulator writes its
+    live save last, so the newest folder is the one to pair. Picking by
+    content alone matched the phone save with an old copy and reported the
+    game as synced while the real PC save sat untouched in another folder.
     """
-    jaccard, size_agreement = _overlap(save_shape(cloud), save_shape(pc))
-    same_title = cloud.identity.title_id == pc.identity.title_id
-    content_proves = jaccard >= 0.9 and size_agreement >= 0.8
-    if not same_title and not content_proves:
-        return None
-    score = (2.0 if not same_title else 3.0) + jaccard
-    if cloud.identity.user_id == pc.identity.user_id:
-        score += 0.6
-    if cloud.identity.save_type == pc.identity.save_type:
-        score += 0.2
-    if cloud.identity.save_index == pc.identity.save_index:
-        score += 0.2
-    if jaccard >= 0.99 and size_agreement >= 1.0:
-        score += 0.4
-    return score
+    return max(locations, key=lambda item: (_freshness(item), item.save_id))
 
 
 def pair_saves(
     icloud_saves: list[SaveLocation],
     ryujinx_saves: list[SaveLocation],
 ) -> tuple[list[PairedSave], list[str]]:
-    """Pair the two sides by comparing the files they hold.
+    """Pair the two sides by the save identity inside each save.
 
-    MelonX and Ryujinx do not share a save id or a user id, and the save type
-    or the title id inside a header can differ. Comparing the file names and
-    sizes of the two folders is the direct answer: the same game on both
-    devices holds the same files. The title id is only a fallback.
+    The identity is read from the save header: title id, save type and save
+    index. The folder name is never used. When a game owns several folders
+    with the same identity, the newest folder on each side is the live save
+    and is paired; the others are left alone and reported.
 
-    Every possible pair is scored, then the best pairs are taken first. A save
-    with no good twin is still listed, so the window can show it and make the
-    missing folder.
+    Some MelonX saves carry a different title id than Ryujinx. As a fallback
+    only, two leftover folders pair when they hold exactly the same file
+    names and sizes. A partial match is never enough.
     """
     problems: list[str] = []
-    scores: list[tuple[float, int, int]] = []
-    for cloud_index, cloud in enumerate(icloud_saves):
-        for pc_index, pc in enumerate(ryujinx_saves):
-            score = _pair_score(cloud, pc)
-            if score is not None:
-                scores.append((score, cloud_index, pc_index))
-    scores.sort(key=lambda item: (-item[0], item[1], item[2]))
+    groups: dict[str, tuple[list[SaveLocation], list[SaveLocation]]] = {}
+    for save in icloud_saves:
+        groups.setdefault(save.identity.pair_key, ([], []))[0].append(save)
+    for save in ryujinx_saves:
+        groups.setdefault(save.identity.pair_key, ([], []))[1].append(save)
 
-    used_cloud: set[int] = set()
-    used_pc: set[int] = set()
     pairs: list[PairedSave] = []
-    for _score, cloud_index, pc_index in scores:
-        if cloud_index in used_cloud or pc_index in used_pc:
-            continue
-        used_cloud.add(cloud_index)
-        used_pc.add(pc_index)
-        pairs.append(_make_pair(icloud_saves[cloud_index], ryujinx_saves[pc_index]))
-
     paired_titles: set[str] = set()
-    for pair in pairs:
-        if pair.icloud is not None:
-            paired_titles.add(pair.icloud.identity.title_id)
-        if pair.ryujinx is not None:
-            paired_titles.add(pair.ryujinx.identity.title_id)
+    left_cloud: list[SaveLocation] = []
+    left_pc: list[SaveLocation] = []
+    for key in sorted(groups):
+        clouds, pcs = groups[key]
+        if clouds and pcs:
+            chosen_cloud = _newest_save(clouds)
+            chosen_pc = _newest_save(pcs)
+            pairs.append(_make_pair(chosen_cloud, chosen_pc))
+            paired_titles.add(chosen_pc.identity.title_id)
+            left_cloud.extend(save for save in clouds if save is not chosen_cloud)
+            left_pc.extend(save for save in pcs if save is not chosen_pc)
+        else:
+            left_cloud.extend(clouds)
+            left_pc.extend(pcs)
 
-    leftovers: list[tuple[SaveLocation, bool]] = [
-        (save, True)
-        for index, save in enumerate(icloud_saves)
-        if index not in used_cloud
-    ] + [
-        (save, False)
-        for index, save in enumerate(ryujinx_saves)
-        if index not in used_pc
-    ]
+    # Fallback for a header title id that differs between MelonX and Ryujinx.
+    # Only an exact file-name and size match is proof enough.
+    unmatched_cloud: list[SaveLocation] = []
+    available_pc = list(left_pc)
+    for cloud in left_cloud:
+        match = next(
+            (pc for pc in available_pc if _shape_identical(cloud, pc)), None
+        )
+        if match is None:
+            unmatched_cloud.append(cloud)
+        else:
+            available_pc.remove(match)
+            pairs.append(_make_pair(cloud, match))
+            paired_titles.add(match.identity.title_id)
+    left_pc = available_pc
+    left_cloud = unmatched_cloud
 
     by_title: dict[str, list[tuple[SaveLocation, bool]]] = defaultdict(list)
-    for save, is_cloud in leftovers:
-        by_title[save.identity.title_id].append((save, is_cloud))
+    for save in left_cloud:
+        by_title[save.identity.title_id].append((save, True))
+    for save in left_pc:
+        by_title[save.identity.title_id].append((save, False))
 
     for title in sorted(by_title):
         group = by_title[title]

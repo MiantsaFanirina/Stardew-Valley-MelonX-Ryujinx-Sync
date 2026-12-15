@@ -1866,6 +1866,7 @@ class SwitchSyncApp:
         self.var_griddb = tk.StringVar()
         self.var_startup = tk.BooleanVar(value=False)
         self.var_background = tk.BooleanVar(value=False)
+        self.var_show_both = tk.BooleanVar(value=True)
 
         def header_actions(holder: tk.Frame) -> None:
             Button(
@@ -2015,6 +2016,18 @@ class SwitchSyncApp:
             self.var_titles,
             "Comma separated 16-character title ids. Leave empty for every game.",
         )
+        self.check_show_both = CheckRow(
+            behaviour,
+            "Show only games with a save on both devices",
+            self.var_show_both,
+            self._toggle_show_both,
+            note=(
+                "Games that exist on one device only, or that hold only an "
+                "empty stub, stay out of the Library."
+            ),
+            bg=CARD,
+        )
+        self.check_show_both.pack(fill="x", pady=(theme.px(SPACE_SM), 0))
 
         # -- background sync
         service_card = Card(
@@ -2152,6 +2165,7 @@ class SwitchSyncApp:
         self.var_griddb.set(getattr(config, "steamgriddb_api_key", ""))
         self.var_startup.set(self.task_exists_cache)
         self.var_background.set(self.service_running)
+        self.var_show_both.set(config.show_only_both)
 
     def _refresh_startup_status(self) -> None:
         installed = self.task_exists_cache
@@ -2265,6 +2279,7 @@ class SwitchSyncApp:
         self.config.ryujinx_process_names = processes
         self.config.sync_title_ids = titles
         self.config.steamgriddb_api_key = self.var_griddb.get().strip()
+        self.config.show_only_both = bool(self.var_show_both.get())
         try:
             save_config(self.config, self.config_path)
         except OSError as exc:
@@ -2279,6 +2294,15 @@ class SwitchSyncApp:
                 "folders and timings are used right away.",
             )
         self.reload_artwork()
+        self.refresh_games(quiet=True)
+
+    def _toggle_show_both(self) -> None:
+        """Apply the Library filter at once, then keep it for the next start."""
+        self.config.show_only_both = bool(self.var_show_both.get())
+        try:
+            save_config(self.config, self.config_path)
+        except OSError:
+            pass
         self.refresh_games(quiet=True)
 
     def restart_service(self) -> None:

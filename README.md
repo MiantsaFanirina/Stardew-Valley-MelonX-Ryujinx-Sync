@@ -153,8 +153,9 @@ Windows 11 emulation. This is fully supported on Windows 11 ARM.
    from the desktop.
 6. Click **Install**, then **Finish**.
 
-SwitchSync opens after installation. It does not need administrator rights, and
-it installs only for your Windows user.
+SwitchSync opens after installation. The app always runs with administrator
+rights, because it reads and writes both save folders and starts its hidden
+watcher. Windows asks once more the first time you open it from the Start menu.
 
 > If you close the installer and do not see the app, open **SwitchSync** from the
 > Start menu.
@@ -478,7 +479,8 @@ it automatically".
   "stop_file": "state/stop.request",
   "minimum_free_bytes": 209715200,
   "steamgriddb_api_key": "",
-  "use_titledb": true
+  "use_titledb": true,
+  "show_only_both": true
 }
 ```
 
@@ -502,6 +504,9 @@ it automatically".
   value falls back to the key built into the app.
 - `use_titledb`: read the cached Switch title list so a save that arrives from
   the phone gets a real name.
+- `show_only_both`: list only games that hold a real save on both devices. An
+  empty stub or a game on one device stays out of the Library. Set it to
+  `false` to list every save folder. You can also change it in Settings.
 
 </details>
 

@@ -111,6 +111,35 @@ class IdentityTests(unittest.TestCase):
             self.assertEqual(len(quarantined), 1)
 
 
+class DuplicateFolderTests(unittest.TestCase):
+    def test_newest_folder_with_the_same_title_is_paired(self) -> None:
+        """A stale copy must not hide the live save the game writes."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            icloud = root / "icloud"
+            ryujinx = root / "ryujinx"
+            phone = make_save(
+                icloud, "000000000000000a", STARDEW, {"0/user1.dat": b"phone" * 20}
+            )
+            stale = make_save(
+                ryujinx, "0000000000000003", STARDEW, {"0/user1.dat": b"phone" * 20}
+            )
+            live = make_save(
+                ryujinx, "000000000000000c", STARDEW, {"0/user1.dat": b"pc" * 20}
+            )
+            os.utime(stale / "0" / "user1.dat", (1_700_000_000, 1_700_000_000))
+            os.utime(live / "0" / "user1.dat", (1_800_000_000, 1_800_000_000))
+
+            names = {f"{STARDEW:016x}": "Stardew Valley"}
+            pairs, problems = pair_saves(
+                scan_saves(icloud, names), scan_saves(ryujinx, names)
+            )
+            self.assertEqual(len(pairs), 1)
+            self.assertEqual(pairs[0].icloud.save_id, "000000000000000a")
+            self.assertEqual(pairs[0].ryujinx.save_id, "000000000000000c")
+            self.assertTrue(problems)
+
+
 class DuplicateTests(unittest.TestCase):
     def test_only_identical_numbered_copies_are_moved(self) -> None:
         from switchsync.duplicates import clean_duplicates, find_duplicates

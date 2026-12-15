@@ -14,6 +14,7 @@ from .inventory import (
     PairedSave,
     content_files,
     has_content,
+    has_real_save,
     hash_tree,
     load_game_names,
     pair_saves,
@@ -53,6 +54,7 @@ class GameStatus:
     ryujinx_time: float = 0.0
     changed_files: int = 0
     paired: bool = False
+    has_progress: bool = False
 
     @property
     def title(self) -> str:
@@ -184,6 +186,12 @@ def status_for_pair(pair: PairedSave, baseline: SaveBaseline | None) -> GameStat
 
     has_cloud = pair.icloud is not None and has_content(pair.icloud)
     has_pc = pair.ryujinx is not None and has_content(pair.ryujinx)
+    status.has_progress = (
+        pair.icloud is not None
+        and pair.ryujinx is not None
+        and has_real_save(pair.icloud)
+        and has_real_save(pair.ryujinx)
+    )
     if not has_cloud and not has_pc:
         status.state = EMPTY
         status.paired = False
@@ -306,10 +314,16 @@ def collect_snapshot(
     if allowed is not None:
         pairs = [pair for pair in pairs if pair.identity.title_id in allowed]
     snapshot.problems = problems
-    snapshot.games = [
+    games = [
         status_for_pair(pair, snapshot.state.saves.get(pair.identity.key))
         for pair in pairs
     ]
+    if config.show_only_both:
+        # A game is listed only when both devices hold a real save. A folder
+        # that holds only a header or only configuration files is an empty
+        # stub, not a game the user installed and played.
+        games = [game for game in games if game.has_progress]
+    snapshot.games = games
     snapshot.games.sort(key=lambda item: item.game_name.lower())
     return snapshot
 

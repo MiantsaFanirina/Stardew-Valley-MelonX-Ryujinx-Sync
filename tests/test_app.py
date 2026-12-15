@@ -26,6 +26,8 @@ from switchsync.status import (
 )
 
 STARDEW = 0x0100E65002BB8000
+PERSONA = 0x01005CA01580E000
+TOTK = 0x0100F2C0115B6000
 USER = bytes.fromhex("01000000000000000000000000000000")
 
 
@@ -62,6 +64,7 @@ def make_world(root: Path) -> tuple[Config, Path, Path]:
         log_file=str(root / "logs" / "sync.log"),
         backup_dir=str(root / "backups"),
         stop_file=str(root / "state" / "stop.request"),
+        show_only_both=False,
     )
     return config, icloud, ryujinx
 
@@ -135,6 +138,48 @@ class StatusTests(unittest.TestCase):
                 {"0/a": b"a"},
             )
             self.assertEqual(collect_snapshot(config).games[0].state, ONLY_PC)
+
+    def test_only_games_with_real_saves_on_both_devices_are_listed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config, icloud, ryujinx = make_world(root)
+            config.show_only_both = True
+            # A real save on both sides is listed.
+            make_save(
+                icloud / "save",
+                "000000000000000a",
+                STARDEW,
+                {"0/farm.dat": b"phone" * 64},
+            )
+            make_save(
+                ryujinx / "bis" / "user" / "save",
+                "000000000000000c",
+                STARDEW,
+                {"0/farm.dat": b"pc" * 64},
+            )
+            # A stub with only configuration files is not a save.
+            make_save(
+                icloud / "save",
+                "0000000000000004",
+                PERSONA,
+                {"0/GameUserSettings.ini": b"x"},
+            )
+            make_save(
+                ryujinx / "bis" / "user" / "save",
+                "0000000000000005",
+                PERSONA,
+                {"0/GameUserSettings.ini": b"x"},
+            )
+            # A game that exists on the PC only is not listed.
+            make_save(
+                ryujinx / "bis" / "user" / "save",
+                "0000000000000006",
+                TOTK,
+                {"0/slot_01/progress.sav": b"pc" * 64},
+            )
+
+            snapshot = collect_snapshot(config)
+            self.assertEqual([game.title_id for game in snapshot.games], [f"{STARDEW:016x}"])
 
     def test_missing_folders_produce_a_friendly_error(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

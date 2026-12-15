@@ -42,7 +42,11 @@ WizardStyle=modern
 ; administrator manifest. The installer must run elevated too: a non elevated
 ; Setup cannot start an administrator exe, which failed with CreateProcess
 ; error 740 when it tried to close the watcher and open the app at the end.
+; Always administrator. The installer and the app both need it, and no
+; non-admin override is allowed (CreateProcess error 740 came from mixing
+; an elevated exe with a non-elevated Setup).
 PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=
 UsedUserAreasWarning=no
 CloseApplications=yes
 RestartApplications=no
@@ -82,12 +86,18 @@ Name: "{group}\Uninstall SwitchSync"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\SwitchSync"; Filename: "{app}\SwitchSync.exe"; IconFilename: "{app}\switchsync.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\SwitchSync.exe"; Parameters: "install-startup"; Tasks: startup; Flags: runhidden waituntilterminated; StatusMsg: "Registering the SwitchSync sign-in task..."
-Filename: "{app}\SwitchSync.exe"; Description: "Open SwitchSync"; Flags: nowait postinstall skipifsilent
+; shellexec everywhere, so an administrator exe is started through the
+; shell instead of CreateProcess. A non-elevated Setup asking CreateProcess
+; for an elevated exe is the exact cause of "code 740".
+Filename: "{app}\SwitchSync.exe"; Parameters: "install-startup"; Tasks: startup; Flags: runhidden nowait shellexec; StatusMsg: "Registering the SwitchSync sign-in task..."
+; shellexec starts the app through the Windows shell. CreateProcess fails
+; with code 740 when the app has an administrator manifest and Setup is not
+; elevated; the shell shows the usual elevation prompt instead.
+Filename: "{app}\SwitchSync.exe"; Description: "Open SwitchSync"; Flags: nowait postinstall skipifsilent shellexec
 
 [UninstallRun]
-Filename: "{app}\SwitchSync.exe"; Parameters: "stop"; Flags: runhidden waituntilterminated; RunOnceId: "StopSwitchSync"
-Filename: "{app}\SwitchSync.exe"; Parameters: "uninstall-startup"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveSwitchSyncTask"
+Filename: "{app}\SwitchSync.exe"; Parameters: "stop"; Flags: runhidden nowait shellexec; RunOnceId: "StopSwitchSync"
+Filename: "{app}\SwitchSync.exe"; Parameters: "uninstall-startup"; Flags: runhidden nowait shellexec; RunOnceId: "RemoveSwitchSyncTask"
 
 [Code]
 procedure StopWatcherBeforeInstall();

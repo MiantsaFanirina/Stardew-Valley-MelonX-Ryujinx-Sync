@@ -17,5 +17,6 @@
   "stop_file": "state/stop.request",
   "minimum_free_bytes": 209715200,
   "steamgriddb_api_key": "1cd5a1ee18aae424cc3c2388955e9152",
-  "use_titledb": true
+  "use_titledb": true,
+  "show_only_both": true
 }
