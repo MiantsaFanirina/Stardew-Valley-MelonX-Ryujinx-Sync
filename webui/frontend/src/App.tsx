@@ -117,6 +117,17 @@ export default function App() {
 
   const selectedGame = games.find(g => g.identity_key === selected) || filtered[0] || games[0] || null
 
+  function applyServiceStatus(r: any) {
+    const st = r?.status
+    if (!st) return
+    setStatus(prev => prev ? {
+      ...prev,
+      service_running: !!st.running,
+      startup_installed: !!st.startup_installed,
+      ryujinx_running: st.ryujinx_running ?? prev.ryujinx_running,
+    } : prev)
+  }
+
   async function run(action: () => Promise<any>, okMsg?: string, after?: () => Promise<any>) {
     try {
       setBusy('Working…')
@@ -238,9 +249,9 @@ export default function App() {
                   </div>
                   <div className="panelActions">
                     {status?.service_running
-                      ? <button className="btn" onClick={() => run(() => api.stopBackground(), 'Background sync stopped.')}>Stop background sync</button>
-                      : <button className="btn primary" onClick={() => run(() => api.startBackground(), 'Background sync started.')}>Start background sync</button>}
-                    <button className="btn ghost" onClick={() => run(() => api.toggleStartup(!status?.startup_installed), status?.startup_installed ? 'Startup disabled.' : 'Startup enabled.')}>
+                      ? <button className="btn" onClick={() => run(async () => { const r = await api.stopBackground(); applyServiceStatus(r); return r }, 'Background sync stopped.')}>Stop background sync</button>
+                      : <button className="btn primary" onClick={() => run(async () => { const r = await api.startBackground(); applyServiceStatus(r); return r }, 'Background sync started.')}>Start background sync</button>}
+                    <button className="btn ghost" onClick={() => run(async () => { const r = await api.toggleStartup(!status?.startup_installed); applyServiceStatus(r); return r }, status?.startup_installed ? 'Startup disabled.' : 'Startup enabled.')}>
                       {status?.startup_installed ? 'Disable startup' : 'Enable startup'}
                     </button>
                   </div>
@@ -402,13 +413,13 @@ export default function App() {
                       label="Background sync"
                       hint={status?.service_running ? 'Watcher is running and will sync when Ryujinx opens/closes.' : 'Watcher is stopped.'}
                       checked={!!status?.service_running}
-                      onChange={(v) => run(() => v ? api.startBackground() : api.stopBackground(), v ? 'Background sync started.' : 'Background sync stopped.', async()=>loadStatus(true))}
+                      onChange={(v) => run(async () => { const r = v ? await api.startBackground() : await api.stopBackground(); applyServiceStatus(r); return r }, v ? 'Background sync started.' : 'Background sync stopped.', async()=>loadStatus(true))}
                     />
                     <ToggleRow
                       label="Start with Windows"
                       hint={status?.startup_installed ? 'SwitchSync watcher starts when you sign in.' : 'SwitchSync will not start automatically at sign-in.'}
                       checked={!!status?.startup_installed}
-                      onChange={(v) => run(() => api.toggleStartup(v), v ? 'Startup enabled.' : 'Startup disabled.', async()=>loadStatus(true))}
+                      onChange={(v) => run(async () => { const r = await api.toggleStartup(v); applyServiceStatus(r); return r }, v ? 'Startup enabled.' : 'Startup disabled.', async()=>loadStatus(true))}
                     />
                     <div className="kv" style={{marginTop:4}}>
                       <Row label="Ryujinx" value={status?.ryujinx_running ? 'Running' : 'Not running'} />

@@ -43,4 +43,11 @@ def start() -> None:
         text_select=False,
     )
     api.set_window(window)
-    webview.start(debug=False, gui="edgechromium")
+
+    def _maximize_start() -> None:
+        try:
+            window.maximize()
+        except Exception:
+            pass
+
+    webview.start(_maximize_start, debug=False, gui="edgechromium")

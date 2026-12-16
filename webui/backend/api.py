@@ -32,6 +32,14 @@ from switchsync.startup import (
 )
 
 def is_service_running() -> bool:
+    # The watcher holds a named mutex while it runs. This is the real state,
+    # even when the watcher was started directly instead of through the task.
+    try:
+        from switchsync.process import single_instance_exists
+        if single_instance_exists():
+            return True
+    except Exception:
+        pass
     try:
         state = (task_state() or '').lower()
         if 'running' in state:
