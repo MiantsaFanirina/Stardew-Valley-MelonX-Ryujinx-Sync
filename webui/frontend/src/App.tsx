@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Home, LayoutGrid, ScrollText, Archive, Settings as SettingsIcon, CircleHelp } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Home, LayoutGrid, ScrollText, Archive, Settings as SettingsIcon, CircleHelp, X, Loader2, RefreshCw } from 'lucide-react'
 import { api, Game, StatusPayload } from './lib/api'
 
 type Page = 'home' | 'library' | 'activity' | 'backups' | 'settings' | 'help'
@@ -14,7 +14,7 @@ const NAV: { id: Page; label: string; icon: any }[] = [
 ]
 
 function fmtTime(ts?: number) {
-  if (!ts) return '?'
+  if (!ts) return '—'
   const d = new Date(ts * 1000)
   return d.toLocaleString()
 }
@@ -39,23 +39,48 @@ export default function App() {
   const [logText, setLogText] = useState('')
   const [backups, setBackups] = useState<any[]>([])
   const [settingsDraft, setSettingsDraft] = useState<any>(null)
+  const [artLoading, setArtLoading] = useState(true)
+  const [initialLoading, setInitialLoading] = useState(true)
+  const artNamesKey = useRef('')
+  const hasLoaded = useRef(false)
+
+  async function loadArtwork(names: string[]) {
+    setArtLoading(true)
+    try {
+      const a = await api.getArtwork(names)
+      if (a?.ok) setArt(a.artwork || {})
+    } catch {
+      // Artwork is optional. Keep the letter tiles on failure.
+    } finally {
+      setArtLoading(false)
+    }
+  }
 
   async function loadStatus(silent = false) {
     try {
-      if (!silent) setBusy('Loading?')
+      if (!silent) setBusy('Loading…')
       const s = await api.getStatus()
       setStatus(s)
       setSettingsDraft(s.config)
       const names = s.snapshot.games.map(g => g.game_name)
       if (names.length) {
-        const a = await api.getArtwork(names)
-        if (a?.ok) setArt(a.artwork || {})
+        const key = names.join('|')
+        if (key !== artNamesKey.current) {
+          artNamesKey.current = key
+          loadArtwork(names)
+        }
+      } else {
+        setArtLoading(false)
       }
       if (!selected && s.snapshot.games[0]) setSelected(s.snapshot.games[0].identity_key)
     } catch (e: any) {
       setNotice({ kind: 'err', text: e?.message || String(e) })
     } finally {
       if (!silent) setBusy('')
+      if (!hasLoaded.current) {
+        hasLoaded.current = true
+        setInitialLoading(false)
+      }
     }
   }
 
@@ -94,7 +119,7 @@ export default function App() {
 
   async function run(action: () => Promise<any>, okMsg?: string, after?: () => Promise<any>) {
     try {
-      setBusy('Working?')
+      setBusy('Working…')
       const r = await action()
       if (r?.ok === false) setNotice({ kind: 'err', text: r.message || 'Action failed.' })
       else { if (okMsg) setNotice({ kind: 'ok', text: okMsg }); if (after) await after(); else await loadStatus(true) }
@@ -104,6 +129,16 @@ export default function App() {
   }
 
   const snap = status?.snapshot
+  if (initialLoading) {
+    return (
+      <div className="boot">
+        <div className="bootLogo"><img src="./logo.png" alt="" /></div>
+        <div className="bootName">SwitchSync</div>
+        <div className="bootSub">Loading your saves…</div>
+        <div className="bootBar"><span /></div>
+      </div>
+    )
+  }
   return (
     <div className="app">
       <aside className="sidebar">
@@ -147,7 +182,7 @@ export default function App() {
             </div>
           </div>
           <div className="topbarActions">
-            {busy && <span className="busyPill">{busy}</span>}
+            {busy && <span className="busyPill"><Loader2 size={14} className="spin" /><span>{busy}</span></span>}
             <button className="btn ghost" onClick={() => run(() => api.checkNow(), 'Check completed.')}>Check now</button>
             <button className="btn primary" onClick={() => run(() => api.syncNow(), 'Sync completed.')}>Sync now</button>
           </div>
@@ -156,14 +191,14 @@ export default function App() {
         {notice && (
           <div className={`notice ${notice.kind}`}>
             <span>{notice.text}</span>
-            <button className="iconBtn" onClick={() => setNotice(null)}>?</button>
+            <button className="iconBtn" aria-label="Dismiss" onClick={() => setNotice(null)}><X size={16} /></button>
           </div>
         )}
         {status?.snapshot.error && <div className="notice warn"><span>{status.snapshot.error}</span></div>}
 
         <div className="content">
           {page === 'home' && (
-            <div className="page">
+            <div className="page pageEnter">
               <div className="stats">
                 <Stat label="Paired games" value={snap?.paired_count ?? 0} />
                 <Stat label="iCloud saves" value={snap?.icloud_count ?? 0} />
@@ -181,7 +216,7 @@ export default function App() {
                       <button key={g.identity_key} className="listRow" onClick={() => { setSelected(g.identity_key); setPage('library') }}>
                         <div className="listMain">
                           <div className="listTitle">{g.game_name}</div>
-                          <div className="listMeta">{g.state} ? {g.icloud_path ? 'iCloud' : ''}{g.icloud_path && g.ryujinx_path ? ' + ' : ''}{g.ryujinx_path ? 'Ryujinx' : ''}</div>
+                          <div className="listMeta">{g.state} · {g.icloud_path ? 'iCloud' : ''}{g.icloud_path && g.ryujinx_path ? ' + ' : ''}{g.ryujinx_path ? 'Ryujinx' : ''}</div>
                         </div>
                         <span className={`pill ${stateTone(g.state)}`}>{g.state}</span>
                       </button>
@@ -215,7 +250,7 @@ export default function App() {
           )}
 
           {page === 'library' && (
-            <div className="page libraryLayout">
+            <div className="page libraryLayout pageEnter">
               <section className="panel">
                 <div className="panelHead">
                   <div><div className="panelTitle">Library</div><div className="panelSub">{filtered.length} of {games.length} games</div></div>
@@ -232,16 +267,21 @@ export default function App() {
                 </div>
                 <div className="cards">
                   {filtered.map(g => {
-                    const cover = art[g.game_name]?.cover
+                    const entry = art[g.game_name]
+                    const cover = entry?.cover
+                    const coverLoading = artLoading && !cover
                     return (
                       <button key={g.identity_key} className={`gameCard ${selectedGame?.identity_key===g.identity_key?'selected':''}`} onClick={() => setSelected(g.identity_key)}>
                         <div className="cover">
-                          {cover ? <img src={cover} alt="" /> : <div className="coverFallback"><span>{g.game_name.slice(0,1)}</span></div>}
+                          <div className="coverFallback"><span>{(g.game_name || '?').slice(0,1).toUpperCase()}</span></div>
+                          {coverLoading && <div className="coverSkeleton skeleton" />}
+                          {cover && !coverLoading && <img className="coverImg" src={cover} alt="" onError={e => { e.currentTarget.style.display = 'none' }} />}
                           <span className={`pill coverPill ${stateTone(g.state)}`}>{g.state}</span>
+                          {entry?.icon && <img className="gameIcon" src={entry.icon} alt="" onError={e => { e.currentTarget.style.display = 'none' }} />}
                         </div>
                         <div className="cardBody">
                           <div className="cardTitle" title={g.game_name}>{g.game_name}</div>
-                          <div className="cardMeta">{g.save_type || 'Save'} ? {g.icloud_path && g.ryujinx_path ? 'iCloud + PC' : g.icloud_path ? 'iCloud only' : 'PC only'}</div>
+                          <div className="cardMeta">{g.save_type || 'Save'} · {g.icloud_path && g.ryujinx_path ? 'iCloud + PC' : g.icloud_path ? 'iCloud only' : 'PC only'}</div>
                         </div>
                       </button>
                     )
@@ -255,9 +295,11 @@ export default function App() {
                 {selectedGame ? (
                   <div className="detail">
                     <div className="detailHero">
-                      {art[selectedGame.game_name]?.cover
-                        ? <img className="detailCover" src={art[selectedGame.game_name]?.cover} alt="" />
-                        : <div className="detailCover fallback">{selectedGame.game_name.slice(0,1)}</div>}
+                      <div className="detailCoverWrap">
+                        <div className="detailCover fallback">{(selectedGame.game_name || '?').slice(0,1).toUpperCase()}</div>
+                        {artLoading && !art[selectedGame.game_name]?.cover && <div className="detailCover skeleton" />}
+                        {art[selectedGame.game_name]?.cover && <img className="detailCover detailCoverImg" src={art[selectedGame.game_name]?.cover} alt="" onError={e => { e.currentTarget.style.display = 'none' }} />}
+                      </div>
                       <div>
                         <div className="detailName">{selectedGame.game_name}</div>
                         <div className="detailId">{selectedGame.title_id || selectedGame.identity_key}</div>
@@ -270,13 +312,13 @@ export default function App() {
                       <Row label="Last iCloud change" value={fmtTime(selectedGame.icloud_time)} />
                       <Row label="Last PC change" value={fmtTime(selectedGame.ryujinx_time)} />
                       <Row label="Last sync" value={selectedGame.last_sync_utc || 'Never'} />
-                      <Row label="iCloud path" value={selectedGame.icloud_path || '?'} mono />
-                      <Row label="Ryujinx path" value={selectedGame.ryujinx_path || '?'} mono />
+                      <Row label="iCloud path" value={selectedGame.icloud_path || '—'} mono />
+                      <Row label="Ryujinx path" value={selectedGame.ryujinx_path || '—'} mono />
                     </div>
                     <div className="detailText">{selectedGame.detail || 'No details.'}</div>
                     <div className="panelActions wrap">
-                      <button className="btn" disabled={!selectedGame.icloud_path} onClick={() => run(() => api.syncSelected(selectedGame.identity_key,'icloud_to_ryujinx'), 'Copied iCloud ? PC.')}>Use iCloud save on PC</button>
-                      <button className="btn" disabled={!selectedGame.ryujinx_path} onClick={() => run(() => api.syncSelected(selectedGame.identity_key,'ryujinx_to_icloud'), 'Copied PC ? iCloud.')}>Use PC save on iPhone</button>
+                      <button className="btn" disabled={!selectedGame.icloud_path} onClick={() => run(() => api.syncSelected(selectedGame.identity_key,'icloud_to_ryujinx'), 'Copied iCloud → PC.')}>Use iCloud save on PC</button>
+                      <button className="btn" disabled={!selectedGame.ryujinx_path} onClick={() => run(() => api.syncSelected(selectedGame.identity_key,'ryujinx_to_icloud'), 'Copied PC → iCloud.')}>Use PC save on iPhone</button>
                       {selectedGame.icloud_path && <button className="btn ghost" onClick={() => api.openPath(selectedGame.icloud_path)}>Open iCloud folder</button>}
                       {selectedGame.ryujinx_path && <button className="btn ghost" onClick={() => api.openPath(selectedGame.ryujinx_path)}>Open PC folder</button>}
                     </div>
@@ -287,12 +329,12 @@ export default function App() {
           )}
 
           {page === 'activity' && (
-            <div className="page">
+            <div className="page pageEnter">
               <section className="panel">
                 <div className="panelHead">
                   <div><div className="panelTitle">Activity log</div><div className="panelSub">What SwitchSync did recently.</div></div>
                   <div className="rowGap">
-                    <button className="btn ghost" onClick={loadLog}>Refresh</button>
+                    <button className="btn ghost" onClick={loadLog}><RefreshCw size={14} /> Refresh</button>
                     <button className="btn ghost" onClick={() => run(() => api.openLogFile(), undefined, async()=>{})}>Open log file</button>
                     <button className="btn ghost" onClick={() => run(() => api.clearLog(), 'Log cleared.', loadLog)}>Clear</button>
                   </div>
@@ -303,12 +345,12 @@ export default function App() {
           )}
 
           {page === 'backups' && (
-            <div className="page">
+            <div className="page pageEnter">
               <section className="panel">
                 <div className="panelHead">
                   <div><div className="panelTitle">Backups</div><div className="panelSub">Created automatically before a save is overwritten.</div></div>
                   <div className="rowGap">
-                    <button className="btn ghost" onClick={loadBackups}>Refresh</button>
+                    <button className="btn ghost" onClick={loadBackups}><RefreshCw size={14} /> Refresh</button>
                     <button className="btn ghost" onClick={() => run(() => api.openBackupsFolder(), undefined, async()=>{})}>Open backups folder</button>
                   </div>
                 </div>
@@ -319,7 +361,7 @@ export default function App() {
                       {backups.map((b, i) => (
                         <tr key={i}>
                           <td>{b.game_name || b.name || 'Backup'}</td>
-                          <td className="muted">{b.time || b.date || b.modified || '?'}</td>
+                          <td className="muted">{b.time || b.date || b.modified || '—'}</td>
                           <td className="muted mono">{b.path || b.folder || ''}</td>
                           <td className="right">{(b.path || b.folder) && <button className="btn ghost small" onClick={() => api.openPath(b.path || b.folder)}>Open</button>}</td>
                         </tr>
@@ -333,7 +375,7 @@ export default function App() {
           )}
 
           {page === 'settings' && settingsDraft && (
-            <div className="page">
+            <div className="page pageEnter">
               <section className="panel">
                 <div className="panelHead"><div><div className="panelTitle">Folders</div><div className="panelSub">Where SwitchSync reads and writes saves.</div></div></div>
                 <div className="form">
@@ -393,7 +435,7 @@ export default function App() {
                   </Field>
                   <div className="panelActions wrap">
                     <button className="btn ghost" onClick={() => run(() => api.rebuildNames(), 'Name cache rebuilt.', async()=>loadStatus(true))}>Rebuild name cache</button>
-                    <button className="btn ghost" onClick={() => run(() => api.clearArtwork(), 'Artwork cache cleared.', async()=>loadStatus(true))}>Clear artwork cache</button>
+                    <button className="btn ghost" onClick={() => run(() => api.clearArtwork(), 'Artwork cache cleared.', async()=>{ artNamesKey.current=''; setArt({}); await loadStatus(true) })}>Clear artwork cache</button>
                     <button className="btn ghost" onClick={() => run(() => api.dedupeNow(), 'Duplicate cleanup finished.', async()=>loadStatus(true))}>Clean duplicates</button>
                   </div>
                 </div>
@@ -410,7 +452,7 @@ export default function App() {
           )}
 
           {page === 'help' && (
-            <div className="page">
+            <div className="page pageEnter">
               <section className="panel">
                 <div className="panelHead"><div><div className="panelTitle">How SwitchSync works</div><div className="panelSub">Safe sync between MelonX (iCloud) and Ryujinx (PC).</div></div></div>
                 <div className="helpGrid">

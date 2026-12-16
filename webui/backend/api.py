@@ -164,10 +164,6 @@ class SwitchSyncApi:
         if key:
             try:
                 fetch_covers(base, names, key)
-                # also try icons best-effort
-                for n in names[:60]:
-                    try: fetch_icon(base, n, key)
-                    except Exception: pass
             except Exception:
                 pass
         result = {}

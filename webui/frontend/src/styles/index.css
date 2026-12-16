@@ -38,7 +38,8 @@ img{display:block}
 .pageSub{margin-top:4px;color:var(--muted);font-size:13px}
 .topbarActions{display:flex;align-items:center;gap:10px}
 .busyPill{font-size:12px;color:var(--muted);padding:0 8px}
-.btn{height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);background:#191e28;color:var(--text);font-weight:600;font-size:13px}
+.btn{height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--line2);background:#191e28;color:var(--text);font-weight:600;font-size:13px;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:background .15s ease,border-color .15s ease,transform .08s ease,box-shadow .15s ease}
+.btn:active:not(:disabled){transform:translateY(1px)}
 .btn:hover{background:#202736;border-color:#435066}
 .btn.primary{background:#1f3a30;border-color:#355f4d;color:#dff7ec}
 .btn.primary:hover{background:#254538}
@@ -46,7 +47,8 @@ img{display:block}
 .btn.ghost:hover{background:#171c24}
 .btn.small{height:30px;padding:0 10px;font-size:12px}
 .btn:disabled{opacity:.45;cursor:default}
-.iconBtn{background:transparent;border:0;color:var(--muted);font-size:18px;padding:0 4px}
+.iconBtn{background:transparent;border:0;color:var(--muted);font-size:18px;padding:4px;border-radius:6px;display:inline-flex;align-items:center;transition:background .15s ease,color .15s ease}
+.iconBtn:hover{background:rgba(255,255,255,.08);color:var(--text)}
 .content{flex:1;overflow:auto;padding:22px 28px 28px}
 .page{display:flex;flex-direction:column;gap:18px;min-height:100%}
 .notice{margin:14px 28px 0;padding:10px 12px;border-radius:10px;border:1px solid #355f4d;background:#15231d;color:#d8efe5;display:flex;justify-content:space-between;gap:12px;align-items:center}
@@ -87,11 +89,14 @@ img{display:block}
 .chip:hover{background:#171c24}
 .chip.active{background:var(--accentSoft);border-color:#355f4d;color:#d9f3e8}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:16px}
-.gameCard{background:#171c24;border:1px solid var(--line);border-radius:14px;padding:10px;text-align:left;transition:transform .08s ease,border-color .12s ease,background .12s ease}
-.gameCard:hover{transform:translateY(-1px);border-color:#3a4555;background:#1a202a}
+.gameCard{background:#171c24;border:1px solid var(--line);border-radius:14px;padding:10px;text-align:left;transition:transform .15s ease,border-color .15s ease,background .15s ease,box-shadow .15s ease}
+.gameCard:hover{transform:translateY(-2px);border-color:#3a4555;background:#1a202a;box-shadow:var(--shadow)}
+.gameCard:active{transform:translateY(0)}
 .gameCard.selected{border-color:#4e7e69;box-shadow:0 0 0 1px #4e7e69 inset}
 .cover{aspect-ratio:3/4.2;border-radius:10px;background:#0f1319;border:1px solid #2a3140;overflow:hidden;position:relative;display:flex;align-items:end;justify-content:start}
-.cover img{width:100%;height:100%;object-fit:cover}
+.cover .coverImg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.coverSkeleton{position:absolute;inset:0}
+.gameIcon{position:absolute;right:8px;top:8px;width:32px;height:32px;border-radius:8px;object-fit:cover;border:1px solid rgba(255,255,255,.18);background:#0f1319;box-shadow:0 4px 10px rgba(0,0,0,.35);z-index:2}
 .coverFallback{width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#8e99a8;font-size:42px;font-weight:700;background:linear-gradient(180deg,#1a2029,#12161d)}
 .coverPill{position:absolute;left:10px;top:10px;backdrop-filter:blur(6px)}
 .cardBody{padding:10px 2px 2px}
@@ -100,7 +105,10 @@ img{display:block}
 .libraryLayout{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(320px,.9fr);gap:18px;align-items:start}
 .detailPanel{position:sticky;top:0}
 .detailHero{display:flex;gap:14px;align-items:center;margin-bottom:16px}
+.detailCoverWrap{position:relative;width:72px;height:96px;flex:0 0 auto}
 .detailCover{width:72px;height:96px;border-radius:10px;object-fit:cover;border:1px solid var(--line2);background:#11151c}
+.detailCoverImg{position:absolute;inset:0;width:100%;height:100%}
+.detailCoverWrap .skeleton{position:absolute;inset:0;border-radius:10px}
 .detailCover.fallback{display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700;color:#93a0b2}
 .detailName{font-size:18px;font-weight:700}
 .detailId{font-size:12px;color:var(--muted);margin:4px 0 8px;word-break:break-all}
@@ -152,3 +160,29 @@ img{display:block}
 .switch.on{background:#234436;border-color:#3f7a61}
 .switchThumb{display:block;width:20px;height:20px;border-radius:50%;background:#cfd7e2;transition:transform .15s ease, background .15s ease}
 .switch.on .switchThumb{transform:translateX(18px);background:#dff7ec}
+
+/* Motion and loading states */
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{animation:spin .8s linear infinite}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.pageEnter{animation:fadeUp .22s ease both}
+@keyframes shimmer{0%{background-position:-320px 0}100%{background-position:320px 0}}
+.skeleton{background:linear-gradient(100deg,#141a22 20%,#1e2734 40%,#141a22 60%);background-size:640px 100%;animation:shimmer 1.3s linear infinite}
+.busyPill{display:inline-flex;align-items:center;gap:6px}
+.navItem,.chip,.input,.listRow,.stat,.panel{transition:background .15s ease,border-color .15s ease,color .15s ease,box-shadow .15s ease}
+.navItem:active{transform:translateY(1px)}
+.listRow:hover{background:rgba(255,255,255,.025)}
+@keyframes bootPulse{0%,100%{transform:scale(1);opacity:.9}50%{transform:scale(1.06);opacity:1}}
+@keyframes bootBar{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+.boot{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:radial-gradient(circle at 50% 40%,#131b20 0%,#0b0d10 60%);color:var(--text)}
+.bootLogo{width:72px;height:72px;border-radius:20px;padding:10px;background:linear-gradient(180deg,#223127,#18231d);border:1px solid #2e4a3c;animation:bootPulse 1.6s ease-in-out infinite;margin-bottom:10px}
+.bootLogo img{width:100%;height:100%;object-fit:contain}
+.bootName{font-size:20px;font-weight:700;letter-spacing:.3px}
+.bootSub{font-size:13px;color:var(--muted)}
+.bootBar{margin-top:14px;width:180px;height:4px;border-radius:999px;background:#1a2029;overflow:hidden;position:relative}
+.bootBar span{position:absolute;inset:0 auto 0 0;width:35%;border-radius:999px;background:linear-gradient(90deg,var(--accent2),var(--accent));animation:bootBar 1.2s ease-in-out infinite}
+.notice{animation:fadeUp .2s ease both}
+@media (prefers-reduced-motion: reduce){
+  .pageEnter,.bootLogo,.bootBar span,.skeleton,.spin,.notice{animation:none}
+  *{transition-duration:.01ms !important}
+}
