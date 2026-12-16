@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import time
 
-from .cli import run_event
+from .cli import cleanup_duplicate_copies, run_event
 from .config import Config
-from .discover import DiscoveryError, resolve_environment
-from .duplicates import clean_duplicates
 from .engine import CLOSE, OPEN
 from .logging_setup import Logger
 from .process import acquire_single_instance, ryujinx_is_running
@@ -34,15 +32,7 @@ def _copy_both_ways(config: Config, logger: Logger) -> None:
 
 def _clean_duplicates(config: Config, logger: Logger) -> None:
     """Move numbered copies that match the plain file byte for byte."""
-    try:
-        environment = resolve_environment(config.icloud_switchsave, config.ryujinx_data)
-    except DiscoveryError:
-        return
-    backup_root = config.path(config.backup_dir)
-    moved = clean_duplicates(environment.icloud_saves, backup_root, logger)
-    moved += clean_duplicates(environment.ryujinx_saves, backup_root, logger)
-    if moved:
-        logger.log(f"Duplicate cleanup: {moved} identical copy(ies) moved to the backups folder.")
+    cleanup_duplicate_copies(config, logger)
 
 
 def _stop_requested(config: Config) -> bool:

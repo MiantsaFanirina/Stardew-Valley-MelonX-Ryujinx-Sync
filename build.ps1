@@ -1,4 +1,4 @@
-# Build SwitchSync.exe for every Windows architecture, then make the installers.
+﻿# Build SwitchSync.exe for every Windows architecture, then make the installers.
 #
 #   powershell -ExecutionPolicy Bypass -File .\build.ps1
 #
@@ -57,7 +57,7 @@ function Build-Setup([string]$payload, [string]$name, [string]$allowed, [string]
         "/DOutputName=$name" `
         "/DArchAllowed=$allowed" `
         "/DArchInstallMode=$installMode" `
-        "/DAppVersion=1.1.0" `
+        "/DAppVersion=1.0.0" `
         "installer\SwitchSync.iss"
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup failed for $name."

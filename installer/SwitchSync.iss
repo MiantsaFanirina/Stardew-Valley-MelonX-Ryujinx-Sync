@@ -1,4 +1,4 @@
-; SwitchSync installer. build.ps1 passes the payload and architecture:
+﻿; SwitchSync installer. build.ps1 passes the payload and architecture:
 ;   x64   -> dist\x64\SwitchSync.exe
 ;   x86   -> dist\x86\SwitchSync.exe
 ;   ARM64 -> dist\x64\SwitchSync.exe (runs under Windows 11 x64 emulation)
@@ -16,7 +16,7 @@
   #define ArchInstallMode "x64compatible"
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.1.0"
+  #define AppVersion "1.0.0"
 #endif
 
 [Setup]

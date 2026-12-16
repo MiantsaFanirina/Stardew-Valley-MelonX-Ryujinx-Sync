@@ -483,25 +483,32 @@ class SwitchSyncApp:
         self._art_queue: queue.Queue = queue.Queue()
         self._artwork_running = False
         self._brand_photo: object = None
+        self._resize_after: str | None = None
 
         theme.init(self.root)
         self.toasts = ToastManager(self.root)
         self._configure_window()
         self._build_styles()
+        self._page_built = {key: False for key, _text, _icon in PAGES}
+        self._page_builders = {
+            "home": self._build_home,
+            "library": self._build_library,
+            "activity": self._build_activity,
+            "backups": self._build_backups,
+            "settings": self._build_settings,
+            "help": self._build_help,
+        }
         self._build_shell()
-        self._build_home()
-        self._build_library()
-        self._build_activity()
-        self._build_backups()
-        self._build_settings()
-        self._build_help()
+        # Build landing page first for fast startup, then build others in background.
+        self._ensure_page("home")
         self.show_page("home")
         self._refresh_live()
         self.refresh_games(quiet=True)
-        self.refresh_log(force=True)
+        self.root.after(150, self._build_remaining_pages)
         self._tick()
         self.results_after = self.root.after(100, self._drain_results)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.bind("<Configure>", self._on_root_configure)
         if _TRAY_AVAILABLE:
             self._start_tray()
 
@@ -610,6 +617,8 @@ class SwitchSyncApp:
         self.busy_bar = BusyBar(main, bg=BG_SOFT)
         self.content = tk.Frame(main, bg=BG_SOFT)
         self.content.pack(fill="both", expand=True)
+        self.content.grid_rowconfigure(0, weight=1)
+        self.content.grid_columnconfigure(0, weight=1)
 
         footer = tk.Frame(main, bg=BG_SOFT)
         footer.pack(side="bottom", fill="x")
@@ -758,16 +767,44 @@ class SwitchSyncApp:
             actions(holder)
         return header
 
+    def _ensure_page(self, name: str) -> None:
+        if self._page_built.get(name):
+            return
+        builder = self._page_builders.get(name)
+        if builder is None:
+            return
+        builder()
+        self._page_built[name] = True
+
+    def _build_remaining_pages(self) -> None:
+        if self.closing:
+            return
+        for key, _text, _icon in PAGES:
+            if not self._page_built.get(key):
+                self._ensure_page(key)
+                # Yield to event loop so UI stays responsive.
+                self.root.after(1, self._build_remaining_pages)
+                return
+
     def show_page(self, name: str) -> None:
-        if name not in self.pages:
+        if name not in self._page_builders:
+            return
+        self._ensure_page(name)
+        if name == self.current_page and self.pages[name].winfo_ismapped():
             return
         self.current_page = name
+        target = self.pages[name]
+        # Swap pages in one go using grid (single container cell) to avoid
+        # visible re-pack artifacts while switching tabs.
         for key, page in self.pages.items():
             if key == name:
-                page.pack(fill="both", expand=True)
-            else:
-                page.pack_forget()
-        for key, _text, icon in PAGES:
+                if not page.winfo_manager():
+                    page.grid(row=0, column=0, sticky="nsew")
+                else:
+                    page.tkraise()
+            elif page.winfo_manager():
+                page.grid_remove()
+        for key, _text, _icon in PAGES:
             item = self.nav_items.get(key)
             if item is not None:
                 item.set_active(key == name)
@@ -777,10 +814,16 @@ class SwitchSyncApp:
             text=dict((key, text) for key, text, _icon in PAGES).get(name, name)
         )
         self.topbar_note.configure(text=PAGE_BLURB.get(name, ""))
+        # Defer page-specific refresh so the navigation paints immediately.
+        self.root.after_idle(lambda n=name: self._after_page_show(n))
+
+    def _after_page_show(self, name: str) -> None:
+        if self.closing or name != self.current_page:
+            return
         if name == "backups":
             self.refresh_backups()
         elif name == "activity":
-            self.refresh_log(force=True)
+            self.refresh_log(force=False)
         elif name == "settings":
             self._load_settings_into_form()
             self._refresh_startup_status()
@@ -3253,6 +3296,20 @@ class SwitchSyncApp:
             self.root.destroy()
         except Exception:
             pass
+
+    def _on_root_configure(self, event: tk.Event) -> None:
+        # Debounce resize follow-up work; avoids extra layout churn during drag.
+        if event.widget is not self.root or self.closing:
+            return
+        if self._resize_after:
+            try:
+                self.root.after_cancel(self._resize_after)
+            except Exception:
+                pass
+        self._resize_after = self.root.after(120, self._after_resize)
+
+    def _after_resize(self) -> None:
+        self._resize_after = None
 
     def _on_close(self) -> None:
         if self.closing:

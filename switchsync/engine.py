@@ -381,6 +381,14 @@ def _directories(root: Path) -> set[str]:
     }
 
 
+def _conflict_copy(relative: str, source_names: set[str]) -> bool:
+    """True when ``relative`` is a numbered copy of a file being synced."""
+    from .inventory import conflict_base
+
+    base = conflict_base(relative)
+    return base is not None and base in source_names
+
+
 def transfer(
     source: Path,
     destination: Path,
@@ -397,6 +405,7 @@ def transfer(
     removed from the live save remain in the backup.
     """
     source_files = files_to_transfer(source, icloud=source_is_icloud)
+    source_names = set(source_files)
     needed = sum(path.stat().st_size for path in source_files.values())
     if free_bytes(destination) < needed + minimum_free:
         raise SyncIOError(
@@ -411,7 +420,9 @@ def transfer(
             copy_verified(path, destination / relative)
             written.append(relative)
         for relative, path in files_to_transfer(destination).items():
-            if relative not in source_files:
+            # Remove stale files and numbered conflict copies of synced files so
+            # iCloud/Explorer naming never leaves " (2)" duplicates behind.
+            if relative not in source_files or _conflict_copy(relative, source_names):
                 path.unlink()
         source_dirs = _directories(source)
         for relative in sorted(_directories(destination), key=len, reverse=True):

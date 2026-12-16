@@ -27,9 +27,9 @@ from .status import (
 )
 from .widgets import Card, Pill
 
-COVER_WIDTH = 148
-COVER_HEIGHT = 222
-CARD_WIDTH = COVER_WIDTH + 32
+COVER_WIDTH = 146
+COVER_HEIGHT = 206
+CARD_WIDTH = COVER_WIDTH + 22
 CARD_PAD = theme.SPACE_MD
 
 _STATE_LOOK = {
@@ -139,7 +139,13 @@ class GameCardGrid(tk.Frame):
         columns = max(1, event.width // theme.px(CARD_WIDTH))
         if columns != self._columns:
             self._columns = columns
-            self._layout()
+            # Debounce relayout during live resize to avoid visible step-by-step redraw.
+            if hasattr(self, "_layout_after") and self._layout_after:
+                try:
+                    self.after_cancel(self._layout_after)
+                except Exception:
+                    pass
+            self._layout_after = self.after(40, self._layout)
 
     def _on_scroll(self, first: str, last: str) -> None:
         self.scrollbar.set(first, last)
@@ -186,6 +192,7 @@ class GameCardGrid(tk.Frame):
         self.canvas.yview_moveto(0)
 
     def _layout(self) -> None:
+        self._layout_after = None
         columns = max(1, self._columns)
         # Reset columns that are not in use, or an old, wider layout keeps
         # reserving space and squeezes the cards that are still shown.
@@ -195,6 +202,7 @@ class GameCardGrid(tk.Frame):
                 index,
                 weight=1 if active else 0,
                 uniform="cards" if active else "",
+                minsize=theme.px(CARD_WIDTH) if active else 0,
             )
         self._grid_columns = columns
         for index, game in enumerate(self._games):
@@ -205,8 +213,8 @@ class GameCardGrid(tk.Frame):
             card.grid(
                 row=row,
                 column=column,
-                padx=theme.px(6),
-                pady=theme.px(6),
+                padx=theme.px(4),
+                pady=theme.px(4),
                 sticky="n",
             )
 
@@ -215,8 +223,8 @@ class GameCardGrid(tk.Frame):
             self.inner,
             fill=theme.CARD_ALT,
             border=theme.BORDER,
-            radius=theme.RADIUS_MD,
-            padding=10,
+            radius=theme.RADIUS_LG,
+            padding=8,
             bg=self._canvas_bg,
         )
         body = card.body
@@ -224,7 +232,7 @@ class GameCardGrid(tk.Frame):
         image = self.image_for(game.game_name)
         if image is not None:
             self._images[game.identity_key] = image
-            cover = tk.Label(body, image=image, bg=theme.CARD_ALT, bd=0)
+            cover = tk.Label(body, image=image, bg=theme.CARD_ALT, bd=0, cursor="hand2")
             cover.pack()
         else:
             cover = tk.Canvas(
@@ -234,6 +242,7 @@ class GameCardGrid(tk.Frame):
                 bg=theme.CARD_ALT,
                 highlightthickness=0,
                 bd=0,
+                cursor="hand2",
             )
             cover.pack()
             from .widgets import draw_round_rect
@@ -251,21 +260,20 @@ class GameCardGrid(tk.Frame):
             )
             cover.create_text(
                 theme.px(COVER_WIDTH) / 2,
-                theme.px(COVER_HEIGHT) / 2 - theme.px(8),
+                theme.px(COVER_HEIGHT) / 2 - theme.px(10),
                 text=_initials(game.game_name),
-                fill=theme.FAINT,
-                font=theme.font(26, "bold"),
+                fill=theme.SECONDARY,
+                font=theme.font(24, "bold", display=True),
             )
-            if icons.available():
-                cover.create_text(
-                    theme.px(COVER_WIDTH) / 2,
-                    theme.px(COVER_HEIGHT) / 2 + theme.px(28),
-                    text=icons.glyph("gamepad"),
-                    fill=theme.FAINT,
-                    font=theme.icon(13),
-                )
+            cover.create_text(
+                theme.px(COVER_WIDTH) / 2,
+                theme.px(COVER_HEIGHT) / 2 + theme.px(24),
+                text="No artwork",
+                fill=theme.FAINT,
+                font=theme.font(8),
+            )
 
-        fill, fg, text, icon_name = _STATE_LOOK.get(
+        fill, fg, text, _icon_name = _STATE_LOOK.get(
             game.state, (theme.CARD_ALT, theme.MUTED, game.state, "")
         )
         pill = Pill(
@@ -278,37 +286,37 @@ class GameCardGrid(tk.Frame):
             height=21,
             bg=theme.CARD_ALT,
         )
-        pill.place(x=theme.px(16), y=theme.px(16))
+        pill.place(x=theme.px(14), y=theme.px(14))
 
         title = tk.Label(
             body,
-            text=_two_lines(game.game_name, 22),
+            text=_two_lines(game.game_name, 20),
             bg=theme.CARD_ALT,
             fg=theme.TEXT,
-            font=theme.font(9.5, "bold"),
+            font=theme.font(10, "bold", display=True),
             anchor="w",
             justify="left",
             height=2,
-            wraplength=theme.px(COVER_WIDTH - 2),
+            wraplength=theme.px(COVER_WIDTH - 4),
         )
-        title.pack(fill="x", pady=(theme.px(9), 0))
+        title.pack(fill="x", pady=(theme.px(10), 0))
 
         subtitle = ""
         if self.subtitle_for is not None:
             subtitle = self.subtitle_for(game)
         sub = tk.Label(
             body,
-            text=subtitle or " ",
+            text=subtitle or "Save profile",
             bg=theme.CARD_ALT,
-            fg=theme.FAINT,
-            font=theme.font(8.5),
+            fg=theme.MUTED,
+            font=theme.font(8),
             anchor="w",
             height=1,
         )
-        sub.pack(fill="x")
+        sub.pack(fill="x", pady=(theme.px(1), 0))
 
         sides = tk.Frame(body, bg=theme.CARD_ALT)
-        sides.pack(fill="x", pady=(theme.px(6), 0))
+        sides.pack(fill="x", pady=(theme.px(8), 0))
         self._side(sides, "smartphone", "iPhone", bool(game.icloud_path))
         tk.Frame(sides, bg=theme.CARD_ALT).pack(side="left", fill="x", expand=True)
         self._side(sides, "monitor", "PC", bool(game.ryujinx_path))

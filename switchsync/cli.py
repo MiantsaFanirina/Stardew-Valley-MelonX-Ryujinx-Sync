@@ -134,11 +134,28 @@ def force_pair(
     return True, plan.detail + " Both copies already matched; nothing was written."
 
 
+def cleanup_duplicate_copies(config: Config, logger: Logger) -> int:
+    """Move numbered copies that match the plain file byte for byte."""
+    try:
+        environment = resolve_environment(config.icloud_switchsave, config.ryujinx_data)
+    except DiscoveryError:
+        return 0
+    backup_root = config.path(config.backup_dir)
+    moved = clean_duplicates(environment.icloud_saves, backup_root, logger)
+    moved += clean_duplicates(environment.ryujinx_saves, backup_root, logger)
+    if moved:
+        logger.log(
+            f"Duplicate cleanup: {moved} identical copy(ies) moved to the backups folder."
+        )
+    return moved
+
+
 def sync_now(config: Config, logger: Logger) -> int:
     """Pull a newer iCloud save, then push a newer PC save, immediately."""
     logger.log("Manual sync requested from the window.")
     run_event(config, logger, event=OPEN, write=True)
     run_event(config, logger, event=CLOSE, write=True)
+    cleanup_duplicate_copies(config, logger)
     logger.log("Manual sync finished.")
     return 0
 

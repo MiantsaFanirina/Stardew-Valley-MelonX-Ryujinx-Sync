@@ -121,9 +121,25 @@ def init(root: tk.Misc) -> float:
                 return name
         return names[-1]
 
-    FONT = first("Segoe UI Variable Text", "Segoe UI")
-    FONT_DISPLAY = first("Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI")
-    FONT_MONO = first("Cascadia Mono", "Cascadia Code", "Consolas")
+    # Prefer modern, readable UI sans fonts when installed; fall back to Segoe.
+    FONT = first(
+        "Segoe UI Variable Text",
+        "Geist",
+        "Inter",
+        "IBM Plex Sans",
+        "Noto Sans",
+        "Segoe UI",
+    )
+    FONT_DISPLAY = first(
+        "Segoe UI Variable Display",
+        "Geist",
+        "Inter",
+        "IBM Plex Sans",
+        "Segoe UI Variable Text",
+        "Segoe UI Semibold",
+        "Segoe UI",
+    )
+    FONT_MONO = first("Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Consolas")
     try:
         UI_SCALE = max(1.0, float(root.winfo_fpixels("1i")) / 96.0)
     except Exception:
