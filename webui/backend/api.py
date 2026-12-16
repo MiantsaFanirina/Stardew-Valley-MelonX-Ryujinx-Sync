@@ -15,23 +15,30 @@ from dataclasses import asdict
 from pathlib import Path
 
 from switchsync import __version__
-from switchsync.artwork import cache_root, clear_cache, fetch_covers
-from switchsync.backup import list_backups
 from switchsync.cli import cleanup_duplicate_copies, run_event, _logger, force_pair
 from switchsync.engine import OPEN, CLOSE
-from switchsync.config import APP_ROOT, Config, config_path, load_config, save_config
+from switchsync.config import APP_ROOT, Config, DEFAULT_CONFIG_PATH, load_config, save_config
 from switchsync.discover import resolve_environment
 from switchsync.duplicates import clean_duplicates
 from switchsync.inventory import load_game_names
 from switchsync.process import ryujinx_is_running
 from switchsync.startup import (
     install_task,
-    is_service_running,
     start_service,
-    task_installed as startup_task_installed,
     stop_service,
+    task_installed,
+    task_state,
     uninstall_task,
 )
+
+def is_service_running() -> bool:
+    try:
+        state = (task_state() or '').lower()
+        if 'running' in state:
+            return True
+    except Exception:
+        pass
+    return False
 from switchsync.status import (
     BOTH_CHANGED,
     GameStatus,
@@ -39,7 +46,6 @@ from switchsync.status import (
     read_log_tail,
     list_backups as list_backups_entries,
 )
-from switchsync.titledb import rebuild_name_cache
 
 
 def _serialize_game(g: GameStatus) -> dict:
@@ -47,28 +53,34 @@ def _serialize_game(g: GameStatus) -> dict:
 
 
 def _serialize_snapshot(snap) -> dict:
+    env = getattr(snap, "environment", None)
+    games = [_serialize_game(g) for g in getattr(snap, "games", [])]
+    icloud_count = sum(1 for g in games if g.get("icloud_path"))
+    ryujinx_count = sum(1 for g in games if g.get("ryujinx_path"))
+    paired_count = sum(1 for g in games if g.get("icloud_path") and g.get("ryujinx_path"))
     return {
-        "icloud_dir": snap.icloud_dir,
-        "ryujinx_dir": snap.ryujinx_dir,
-        "ryujinx_data": snap.ryujinx_data,
-        "games": [_serialize_game(g) for g in snap.games],
-        "icloud_count": snap.icloud_count,
-        "ryujinx_count": snap.ryujinx_count,
-        "paired_count": snap.paired_count,
-        "awaiting_first_sync": snap.awaiting_first_sync,
-        "icloud_only_count": snap.icloud_only_count,
-        "ryujinx_only_count": snap.ryujinx_only_count,
-        "icloud_newer_count": snap.icloud_newer_count,
-        "pc_newer_count": snap.pc_newer_count,
-        "conflict_count": snap.conflict_count,
-        "error": snap.error,
+        "icloud_dir": str(env.icloud_saves) if env else "",
+        "ryujinx_dir": str(env.ryujinx_saves) if env else "",
+        "ryujinx_data": str(env.ryujinx_data) if env else "",
+        "games": games,
+        "icloud_count": icloud_count,
+        "ryujinx_count": ryujinx_count,
+        "paired_count": paired_count,
+        "awaiting_first_sync": sum(1 for g in games if g.get("state") in ("Ready to sync", "Waiting for iCloud")),
+        "icloud_only_count": sum(1 for g in games if g.get("icloud_path") and not g.get("ryujinx_path")),
+        "ryujinx_only_count": sum(1 for g in games if g.get("ryujinx_path") and not g.get("icloud_path")),
+        "icloud_newer_count": sum(1 for g in games if g.get("state") == "iCloud newer"),
+        "pc_newer_count": sum(1 for g in games if g.get("state") == "PC newer"),
+        "conflict_count": sum(1 for g in games if g.get("state") in ("Both changed", "Copies differ")),
+        "error": getattr(snap, "error", "") or "",
+        "problems": list(getattr(snap, "problems", []) or []),
     }
 
 
 class SwitchSyncApi:
     def __init__(self) -> None:
         self.config: Config = load_config()
-        self.config_path = config_path()
+        self.config_path = DEFAULT_CONFIG_PATH
         self._art_cache: dict[str, str] = {}
         self._lock = threading.Lock()
         self._window = None
