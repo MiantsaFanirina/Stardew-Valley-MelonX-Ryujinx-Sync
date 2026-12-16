@@ -107,7 +107,9 @@ export default function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brandMark">SS</div>
+          <div className="brandMark logoMark">
+            <img src="./logo.png" alt="SwitchSync logo" className="brandLogo" />
+          </div>
           <div>
             <div className="brandName">SwitchSync</div>
             <div className="brandSub">Save sync for MelonX & Ryujinx</div>
@@ -351,6 +353,27 @@ export default function App() {
 
               <div className="grid2">
                 <section className="panel">
+                  <div className="panelHead"><div><div className="panelTitle">Background sync</div><div className="panelSub">Control the watcher service and Windows startup.</div></div></div>
+                  <div className="form">
+                    <ToggleRow
+                      label="Background sync"
+                      hint={status?.service_running ? 'Watcher is running and will sync when Ryujinx opens/closes.' : 'Watcher is stopped.'}
+                      checked={!!status?.service_running}
+                      onChange={(v) => run(() => v ? api.startBackground() : api.stopBackground(), v ? 'Background sync started.' : 'Background sync stopped.', async()=>loadStatus(true))}
+                    />
+                    <ToggleRow
+                      label="Start with Windows"
+                      hint={status?.startup_installed ? 'SwitchSync watcher starts when you sign in.' : 'SwitchSync will not start automatically at sign-in.'}
+                      checked={!!status?.startup_installed}
+                      onChange={(v) => run(() => api.toggleStartup(v), v ? 'Startup enabled.' : 'Startup disabled.', async()=>loadStatus(true))}
+                    />
+                    <div className="kv" style={{marginTop:4}}>
+                      <Row label="Ryujinx" value={status?.ryujinx_running ? 'Running' : 'Not running'} />
+                    </div>
+                  </div>
+                </section>
+
+                <section className="panel">
                   <div className="panelHead"><div><div className="panelTitle">Sync behavior</div><div className="panelSub">Safe defaults are recommended.</div></div></div>
                   <div className="form">
                     <Check label="Show only games present on both sides" checked={!!settingsDraft.show_only_both} onChange={(v:boolean)=>setSettingsDraft({...settingsDraft, show_only_both:v})} />
@@ -359,20 +382,21 @@ export default function App() {
                     <Num label="Idle check (seconds)" value={settingsDraft.idle_check_seconds} min={5} max={3600} onChange={(v:number)=>setSettingsDraft({...settingsDraft, idle_check_seconds:v})} />
                   </div>
                 </section>
-                <section className="panel">
-                  <div className="panelHead"><div><div className="panelTitle">Artwork & maintenance</div><div className="panelSub">Optional metadata and cache tools.</div></div></div>
-                  <div className="form">
-                    <Field label="SteamGridDB API key" hint="Optional. Used to fetch game covers/icons.">
-                      <input className="input" value={settingsDraft.steamgriddb_api_key || ''} onChange={e => setSettingsDraft({...settingsDraft, steamgriddb_api_key: e.target.value})} />
-                    </Field>
-                    <div className="panelActions wrap">
-                      <button className="btn ghost" onClick={() => run(() => api.rebuildNames(), 'Name cache rebuilt.', async()=>loadStatus(true))}>Rebuild name cache</button>
-                      <button className="btn ghost" onClick={() => run(() => api.clearArtwork(), 'Artwork cache cleared.', async()=>loadStatus(true))}>Clear artwork cache</button>
-                      <button className="btn ghost" onClick={() => run(() => api.dedupeNow(), 'Duplicate cleanup finished.', async()=>loadStatus(true))}>Clean duplicates</button>
-                    </div>
-                  </div>
-                </section>
               </div>
+
+              <section className="panel">
+                <div className="panelHead"><div><div className="panelTitle">Artwork & maintenance</div><div className="panelSub">Optional metadata and cache tools.</div></div></div>
+                <div className="form">
+                  <Field label="SteamGridDB API key" hint="Optional. Used to fetch game covers/icons.">
+                    <input className="input" value={settingsDraft.steamgriddb_api_key || ''} onChange={e => setSettingsDraft({...settingsDraft, steamgriddb_api_key: e.target.value})} />
+                  </Field>
+                  <div className="panelActions wrap">
+                    <button className="btn ghost" onClick={() => run(() => api.rebuildNames(), 'Name cache rebuilt.', async()=>loadStatus(true))}>Rebuild name cache</button>
+                    <button className="btn ghost" onClick={() => run(() => api.clearArtwork(), 'Artwork cache cleared.', async()=>loadStatus(true))}>Clear artwork cache</button>
+                    <button className="btn ghost" onClick={() => run(() => api.dedupeNow(), 'Duplicate cleanup finished.', async()=>loadStatus(true))}>Clean duplicates</button>
+                  </div>
+                </div>
+              </section>
 
               <div className="saveBar">
                 <div className="muted">Changes are saved to config.json.</div>
@@ -417,6 +441,20 @@ function Field({ label, hint, children }: any) {
 }
 function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v:boolean)=>void }) {
   return <label className="check"><input type="checkbox" checked={checked} onChange={e=>onChange(e.target.checked)} /><span>{label}</span></label>
+}
+
+function ToggleRow({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v:boolean)=>void }) {
+  return (
+    <div className="toggleRow">
+      <div className="toggleText">
+        <div className="fieldLabel">{label}</div>
+        {hint && <div className="fieldHint">{hint}</div>}
+      </div>
+      <button type="button" className={`switch ${checked ? 'on' : ''}`} aria-pressed={checked} onClick={() => onChange(!checked)}>
+        <span className="switchThumb" />
+      </button>
+    </div>
+  )
 }
 function Num({ label, value, min, max, onChange }: any) {
   return <Field label={label}><input className="input num" type="number" min={min} max={max} value={value ?? ''} onChange={e=>onChange(Number(e.target.value))} /></Field>

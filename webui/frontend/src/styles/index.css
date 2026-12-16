@@ -141,3 +141,14 @@ img{display:block}
   .content{padding:16px}
   .stats,.grid2,.helpGrid{grid-template-columns:1fr}
 }
+
+.brandLogo{width:100%;height:100%;object-fit:contain;display:block}
+.logoMark{padding:0;overflow:hidden;background:transparent;border:0}
+.toggleRow{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--line)}
+.toggleRow:first-child{border-top:0;padding-top:0}
+.toggleText{min-width:0}
+.switch{width:44px;height:26px;border-radius:999px;border:1px solid #3a4453;background:#1a1f28;padding:2px;position:relative;flex:0 0 auto;transition:all .15s ease}
+.switch:hover{border-color:#556276}
+.switch.on{background:#234436;border-color:#3f7a61}
+.switchThumb{display:block;width:20px;height:20px;border-radius:50%;background:#cfd7e2;transition:transform .15s ease, background .15s ease}
+.switch.on .switchThumb{transform:translateX(18px);background:#dff7ec}
