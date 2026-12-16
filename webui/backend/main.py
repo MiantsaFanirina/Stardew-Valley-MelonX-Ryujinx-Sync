@@ -141,13 +141,13 @@ def start() -> None:
             pass
 
     def _on_closing() -> bool:
-        # Return True to cancel the close and keep the app in the tray.
+        # pywebview cancels the close when this returns False.
         if state["exiting"]:
-            return False
+            return True
         if _TRAY_AVAILABLE and state["tray"] is not None:
             threading.Thread(target=_hide_window, daemon=True).start()
-            return True
-        return False
+            return False
+        return True
 
     window.events.closing += _on_closing
 
