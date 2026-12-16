@@ -52,4 +52,4 @@ _ensure_admin()
 from switchsync.cli import main  # noqa: E402
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:] or ["gui"]))
+    sys.exit(main(sys.argv[1:] or ["web"]))

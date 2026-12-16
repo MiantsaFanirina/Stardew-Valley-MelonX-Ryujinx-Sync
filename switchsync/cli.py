@@ -194,7 +194,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--config", type=str, default=str(DEFAULT_CONFIG_PATH))
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("gui", help="Open the SwitchSync window.")
     sub.add_parser("web", help="Open the SwitchSync Web UI (React + native window).")
     sub.add_parser("inspect", help="Show which save folder belongs to which game.")
     sub.add_parser("dry-run", help="Show what an open and a close would do, without copying.")
@@ -229,17 +228,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     supplied = sys.argv[1:] if argv is None else argv
-    default_cmd = "web" if getattr(sys, "frozen", False) else "gui"
+    default_cmd = "web"
     args = parser.parse_args(supplied or [default_cmd])
     config = load_config(__import__("pathlib").Path(args.config))
     logger = _logger(config)
 
-    if args.command == "gui":
-        from pathlib import Path
-
-        from .gui import run_gui
-
-        return run_gui(config, Path(args.config))
     if args.command == "web":
         from webui.backend.main import start as web_main
 
