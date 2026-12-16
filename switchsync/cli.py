@@ -195,6 +195,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=str, default=str(DEFAULT_CONFIG_PATH))
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("gui", help="Open the SwitchSync window.")
+    sub.add_parser("web", help="Open the SwitchSync Web UI (React + native window).")
     sub.add_parser("inspect", help="Show which save folder belongs to which game.")
     sub.add_parser("dry-run", help="Show what an open and a close would do, without copying.")
     sub.add_parser("watch", help="Run in the background and sync when Ryujinx opens and closes.")
@@ -238,6 +239,11 @@ def main(argv: list[str] | None = None) -> int:
         from .gui import run_gui
 
         return run_gui(config, Path(args.config))
+    if args.command == "web":
+        from webui.backend.main import start as web_main
+
+        web_main()
+        return 0
     if args.command == "stop":
         from .startup import stop_service
 

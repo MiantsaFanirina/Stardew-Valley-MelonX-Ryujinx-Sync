@@ -1,3 +1,4 @@
 # The synchronizer uses the Python 3 standard library only.
 # pystray is used for the system tray icon (window close hides to tray).
 pystray>=0.19
+pywebview>=5.1
