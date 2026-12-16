@@ -467,6 +467,7 @@ class SwitchSyncApp:
         self.closing = False
         self.setting_startup = False
         self.service_busy = False
+        self.var_background = tk.BooleanVar(value=False)
         self.games_filter = "all"
         self.log_content = ""
         self.pages: dict[str, tk.Frame] = {}
@@ -1951,7 +1952,6 @@ class SwitchSyncApp:
         self.var_titles = tk.StringVar()
         self.var_griddb = tk.StringVar()
         self.var_startup = tk.BooleanVar(value=False)
-        self.var_background = tk.BooleanVar(value=False)
         self.var_show_both = tk.BooleanVar(value=True)
 
         def header_actions(holder: tk.Frame) -> None:
