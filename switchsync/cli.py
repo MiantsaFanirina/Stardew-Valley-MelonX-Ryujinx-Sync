@@ -229,7 +229,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     supplied = sys.argv[1:] if argv is None else argv
-    args = parser.parse_args(supplied or ["gui"])
+    default_cmd = "web" if getattr(sys, "frozen", False) else "gui"
+    args = parser.parse_args(supplied or [default_cmd])
     config = load_config(__import__("pathlib").Path(args.config))
     logger = _logger(config)
 

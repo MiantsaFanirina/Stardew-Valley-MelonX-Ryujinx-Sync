@@ -41,6 +41,11 @@ function Build-Exe([string]$python, [string]$arch) {
         --hidden-import PIL.ImageTk `
         --hidden-import PIL.ImageOps `
         --hidden-import PIL.ImageDraw `
+        --hidden-import webview `
+        --hidden-import webview.platforms.edgechromium `
+        --hidden-import clr_loader `
+        --hidden-import pythonnet `
+        --add-data "$root\webui\frontend\dist;webui\frontend\dist" `
         --distpath "dist\$arch" `
         --workpath "build\$arch" `
         --specpath "build\$arch" `
@@ -57,7 +62,7 @@ function Build-Setup([string]$payload, [string]$name, [string]$allowed, [string]
         "/DOutputName=$name" `
         "/DArchAllowed=$allowed" `
         "/DArchInstallMode=$installMode" `
-        "/DAppVersion=1.0.0" `
+        "/DAppVersion=1.1.0" `
         "installer\SwitchSync.iss"
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup failed for $name."

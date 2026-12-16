@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Home, LayoutGrid, ScrollText, Archive, Settings as SettingsIcon, CircleHelp } from 'lucide-react'
 import { api, Game, StatusPayload } from './lib/api'
 
 type Page = 'home' | 'library' | 'activity' | 'backups' | 'settings' | 'help'
 
-const NAV: { id: Page; label: string; icon: string }[] = [
-  { id: 'home', label: 'Home', icon: '?' },
-  { id: 'library', label: 'Library', icon: '?' },
-  { id: 'activity', label: 'Activity', icon: '?' },
-  { id: 'backups', label: 'Backups', icon: '?' },
-  { id: 'settings', label: 'Settings', icon: '?' },
-  { id: 'help', label: 'Help', icon: '?' },
+const NAV: { id: Page; label: string; icon: any }[] = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'library', label: 'Library', icon: LayoutGrid },
+  { id: 'activity', label: 'Activity', icon: ScrollText },
+  { id: 'backups', label: 'Backups', icon: Archive },
+  { id: 'settings', label: 'Settings', icon: SettingsIcon },
+  { id: 'help', label: 'Help', icon: CircleHelp },
 ]
 
 function fmtTime(ts?: number) {
@@ -118,7 +119,7 @@ export default function App() {
         <nav className="nav">
           {NAV.map(n => (
             <button key={n.id} className={`navItem ${page === n.id ? 'active' : ''}`} onClick={() => setPage(n.id)}>
-              <span className="navIcon">{n.icon}</span>
+              <span className="navIcon"><n.icon size={18} strokeWidth={1.8} /></span>
               <span>{n.label}</span>
             </button>
           ))}

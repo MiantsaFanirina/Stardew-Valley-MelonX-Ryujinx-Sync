@@ -1,13 +1,19 @@
 """Launch the SwitchSync Web UI in a native Windows window (pywebview/Edge WebView2)."""
 from __future__ import annotations
 
-import threading
+import sys
 from pathlib import Path
 
 from .api import SwitchSyncApi
 
 
 def _dist_index() -> Path:
+    # PyInstaller onefile/onedir extracts data under _MEIPASS.
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        p = Path(meipass) / "webui" / "frontend" / "dist" / "index.html"
+        if p.exists():
+            return p
     return Path(__file__).resolve().parents[1] / "frontend" / "dist" / "index.html"
 
 
