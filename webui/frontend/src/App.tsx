@@ -43,6 +43,7 @@ export default function App() {
   const [initialLoading, setInitialLoading] = useState(true)
   const artNamesKey = useRef('')
   const hasLoaded = useRef(false)
+  const bootStart = useRef(Date.now())
 
   async function loadArtwork(names: string[]) {
     setArtLoading(true)
@@ -79,7 +80,9 @@ export default function App() {
       if (!silent) setBusy('')
       if (!hasLoaded.current) {
         hasLoaded.current = true
-        setInitialLoading(false)
+        // Keep the boot screen visible for at least 5 seconds.
+        const wait = Math.max(0, 5000 - (Date.now() - bootStart.current))
+        window.setTimeout(() => setInitialLoading(false), wait)
       }
     }
   }

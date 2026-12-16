@@ -175,8 +175,8 @@ img{display:block}
 @keyframes bootPulse{0%,100%{transform:scale(1);opacity:.9}50%{transform:scale(1.06);opacity:1}}
 @keyframes bootBar{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
 .boot{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:radial-gradient(circle at 50% 40%,#131b20 0%,#0b0d10 60%);color:var(--text)}
-.bootLogo{width:72px;height:72px;border-radius:20px;padding:10px;background:linear-gradient(180deg,#223127,#18231d);border:1px solid #2e4a3c;animation:bootPulse 1.6s ease-in-out infinite;margin-bottom:10px}
-.bootLogo img{width:100%;height:100%;object-fit:contain}
+.bootLogo{width:104px;height:104px;border-radius:26px;overflow:hidden;padding:0;background:#0b0d10;border:1px solid #2e4a3c;box-shadow:0 12px 34px rgba(0,0,0,.45),0 0 0 6px rgba(124,199,163,.06);animation:bootPulse 1.6s ease-in-out infinite;margin-bottom:12px}
+.bootLogo img{width:100%;height:100%;object-fit:cover}
 .bootName{font-size:20px;font-weight:700;letter-spacing:.3px}
 .bootSub{font-size:13px;color:var(--muted)}
 .bootBar{margin-top:14px;width:180px;height:4px;border-radius:999px;background:#1a2029;overflow:hidden;position:relative}

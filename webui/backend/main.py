@@ -1,6 +1,7 @@
 """Launch the SwitchSync Web UI in a native Windows window (pywebview/Edge WebView2)."""
 from __future__ import annotations
 
+import ctypes
 import sys
 import threading
 import time
@@ -75,9 +76,29 @@ def start() -> None:
     api.set_window(window)
 
     state = {"exiting": False, "notice_shown": False, "tray": None}
+    user32 = ctypes.windll.user32
+
+    def _hwnd():
+        try:
+            native = window.native
+            if native is not None:
+                return int(native.Handle.ToInt64())
+        except Exception:
+            pass
+        try:
+            return int(user32.FindWindowW(None, "SwitchSync"))
+        except Exception:
+            return 0
 
     def _show_window() -> None:
+        hwnd = _hwnd()
         try:
+            if hwnd:
+                # Restore, maximize and bring the native window to the front.
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
+                user32.SetForegroundWindow(hwnd)
+                user32.BringWindowToTop(hwnd)
             window.show()
             window.maximize()
         except Exception:
@@ -86,6 +107,9 @@ def start() -> None:
     def _hide_window() -> None:
         try:
             window.hide()
+            hwnd = _hwnd()
+            if hwnd:
+                user32.ShowWindow(hwnd, 0)  # SW_HIDE
         except Exception:
             return
         if state["notice_shown"]:
